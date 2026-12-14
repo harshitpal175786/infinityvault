@@ -1,0 +1,172 @@
+# InfinityVault — Flutter Android Migration Status
+
+> Living tracker for all phases (Sections 6, 7, 8).
+> Status values: `NOT STARTED` | `IN PROGRESS` | `IMPLEMENTED` | `TESTING` | `PASSED` | `BLOCKED`
+
+---
+
+## Phase Overview
+
+| Phase | Name | Status | Notes |
+|---|---|---|---|
+| Phase 0 | Repository Audit | **PASSED** | Audit complete; 5 architecture & migration docs + tracker created in `mobile/`. |
+| Phase 1 | Flutter Foundation | **PASSED** | Theme, GoRouter, Riverpod, Drift v1, SecureVault, Splash/Onboarding/Dashboard/Gallery/Settings, 9 tests + debug APK passed. |
+| Phase 2 | Local Backend & Database | **PASSED** | Full 12-table Drift v2 schema, v1→v2 migration, repositories, EXIF, SHA-256 dedup, thumbnail worker, 20 unit/widget tests + real-device integration test on `001186478009300` passed. |
+| Phase 3 | Media Import & Gallery | **PASSED** | Android Photo Picker + SAF, batch import with EXIF + SHA-256 dedup, date-grouped timeline, cursor pagination, sort, quick filters, permission denial handling; 24 unit/widget tests + real-device `phase3_gallery_test.dart` passed. |
+| Phase 4 | Media Viewer | **PASSED** | Fullscreen viewer, double-tap/pinch zoom & pan, VideoPlayerSurface, info/edit sheet, fav/archive/trash/restore/delete, multi-select batch bar, Favorites/Archive/Trash screens; 27 unit/widget tests + real-device `phase4_viewer_test.dart` passed. |
+| Phase 5 | Albums, Tags & Search | **PASSED** | Albums grid/detail, batch Album/Tag pickers, SearchScreen with full filter bar, `cameraOptions`; 29 unit/widget tests + real-device `phase5_albums_search_test.dart` passed. |
+| Phase 6 | Telegram Integration | **TESTING** | TDLib `libtdjson.so` gateway, Keystore credentials/DB encryption, upload queue, cache, integrity, metadata backup/restore & UI complete. Phase 6.1 (queue backfill/retry) + Phase 6.3 (custom InfinityVault logo & adaptive launcher icon) implemented & verified on `d8f962c2` (`RMX1921`); Phase 6.2 (`photo_manager` device folder backup) & Phase 6.4 (UX) planned in `PHASED_EXECUTION_PLAN.md`. |
+| Phase 7 | Video Processing | **NOT STARTED** | |
+| Phase 8 | Explore & Face Recognition | **NOT STARTED** | |
+| Phase 9 | Backup, Recovery & Utilities | **NOT STARTED** | |
+| Phase 10 | Optimization & Release | **NOT STARTED** | |
+
+---
+
+## Phase 0 — Repository Audit
+
+- **Status:** `PASSED`
+- **Features / Scope Audited:** Python backend (`backend/app/*.py`, 57 routes, 12 SQLite tables), React frontend (`frontend/src/*`, 17 components, 6 hooks), launcher (`scripts/infinityvault.mjs`), and local Flutter/Android toolchain.
+- **Files Created:** `mobile/ANDROID_FLUTTER_ARCHITECTURE.md`, `FEATURE_MIGRATION_MAP.md`, `DATABASE_MIGRATION.md`, `IMPLEMENTATION_ROADMAP.md`, `TESTING_STRATEGY.md`, `PROJECT_STATUS.md`.
+- **Tests Passed / Failed:** N/A (audit only).
+- **Build Status:** Initialized in Phase 1.
+
+---
+
+## Phase 1 — Flutter Foundation
+
+- **Status:** `PASSED`
+- **Features Implemented:** Android project (`dev.infinityvault.infinityvault`, `minSdk 26`), Light/Dark Material 3 theme, GoRouter navigation shell, Riverpod providers, Drift v1 DB, `StoragePaths`, `SecureVault`, `AppLogger`, Splash, Onboarding, Dashboard, Settings.
+- **Commands Executed:** `flutter create`, `dart run build_runner build`, `dart format`, `flutter analyze`, `flutter test --no-pub` (9 passed), `flutter build apk --debug` (83.6s).
+- **Build Status:** `build/app/outputs/flutter-apk/app-debug.apk` succeeded.
+
+---
+
+## Phase 2 — Local Backend and Database
+
+- **Status:** `PASSED`
+- **Features Implemented:** Full 12-table Drift v2 schema + indexes + `v1 -> v2` migration + `resetInterruptedJobs()`, `MediaRepository`, `AlbumRepository`, `TagRepository`, `PeopleRepository`, `FileReconciler`, `HashUtils`, `ExifService`, `ThumbnailService`, `MediaService`.
+- **Commands Executed:** `dart run build_runner build`, `dart format`, `flutter analyze`, `flutter test --no-pub` (20 passed), `flutter build apk --debug` (17.9s), `flutter test integration_test/foundation_and_db_test.dart -d 001186478009300` (1 passed).
+- **Build Status:** `build/app/outputs/flutter-apk/app-debug.apk` verified on `001186478009300`.
+
+---
+
+## Phase 3 — Media Import and Gallery
+
+- **Status:** `PASSED`
+- **Features Implemented:** Android Photo Picker (`image_picker`), SAF (`file_picker` v13), `permission_handler` denial/settings flow, `MediaImportCoordinator`, `GalleryController` + `GalleryScreen` date-grouped timeline, keyset cursor pagination, sort toggle, quick filters, `MediaTile`.
+- **Commands Executed:** `dart format`, `flutter analyze`, `flutter test --no-pub` (24 passed), `flutter test integration_test/phase3_gallery_test.dart -d 001186478009300` (1 passed, `assembleDebug` 17.4s).
+- **Build Status:** `build/app/outputs/flutter-apk/app-debug.apk` verified on `001186478009300`.
+
+---
+
+## Phase 4 — Media Viewer
+
+- **Status:** `PASSED`
+- **Features Implemented:** `MediaViewerScreen` (swipe `PageView`, pinch/double-tap zoom), `VideoPlayerSurface` (`VaultVideoController` + `video_player`), `ViewerInfoSheet` + `EditMetadataDialog`, multi-selection batch bar, `CollectionViewScreen` (`/favorites`, `/archive`, `/trash`).
+- **Commands Executed:** `dart format`, `flutter analyze`, `flutter test --no-pub` (27 passed), `flutter test integration_test/phase4_viewer_test.dart -d 001186478009300` (1 passed, `assembleDebug` 64.1s).
+- **Build Status:** `build/app/outputs/flutter-apk/app-debug.apk` verified on `001186478009300`.
+
+---
+
+## Phase 5 — Albums, Tags and Search
+
+- **Status:** `PASSED`
+- **Features Implemented:**
+  - `AlbumsScreen` & `AlbumDetailScreen`: responsive cover grid, create/rename/delete dialogs (`_AlbumEditorDialog`), remove items without touching originals.
+  - Batch `showAddToAlbumSheet` and `showAddTagSheet` pickers wired into `GalleryScreen`'s multi-selection `BottomAppBar` (alongside Favorite, Archive, Trash).
+  - `SearchScreen` (`/search`): text search across filename/description/folder, media type chips, Favorites, Has GPS, date range pickers, dynamic Camera dropdown (`MediaRepository.cameraOptions()`), Tag dropdown, Newest/Oldest sort, Clear filters.
+- **Files Created:**
+  - `mobile/lib/features/albums/albums_screen.dart`, `album_detail_screen.dart`, `album_picker_sheet.dart`
+  - `mobile/lib/features/tags/tag_picker_sheet.dart`
+  - `mobile/lib/features/search/search_screen.dart`
+  - `mobile/test/features/albums_tags_search_test.dart`, `mobile/integration_test/phase5_albums_search_test.dart`
+- **Files Modified:**
+  - `mobile/lib/core/database/repositories/media_repository.dart`, `mobile/lib/app/router/app_router.dart`, `mobile/lib/features/gallery/gallery_screen.dart`, `mobile/test/features/foundation_widget_test.dart`
+- **Commands Executed:**
+  - `dart format --output=none --set-exit-if-changed lib test integration_test`
+  - `flutter analyze` → `No issues found!`
+  - `flutter test --no-pub` → `00:12 +29: All tests passed!`
+  - `flutter test integration_test/phase5_albums_search_test.dart -d 001186478009300` → `00:07 +1: All tests passed!` (`assembleDebug` 21.3s, installed & verified on `A015`)
+- **Tests Passed / Failed:** 29 unit/DB/widget tests + 1 real-device Phase 5 integration test passed, 0 failed.
+- **Bugs Fixed:**
+  - Assigned distinct `heroTag`s to `GalleryScreen` and `AlbumsScreen` FABs to prevent `IndexedStack` duplicate Hero assertions.
+  - Moved dialog `TextEditingController` ownership into `_AlbumEditorDialog` `State` so controllers dispose after close animations finish.
+- **Remaining Limitations:**
+  - `Explore` (Phase 8) and `People` (Phase 8) remain placeholders; host Mac disk has ~898 MB free (`df -h /`), so large NDK/TDLib downloads in Phase 6 will need attention to disk headroom.
+- **Build Status:** `build/app/outputs/flutter-apk/app-debug.apk` built & installed on `001186478009300`.
+
+---
+
+## Phase 6 — Telegram Integration
+
+- **Status:** `TESTING` (awaiting live Telegram auth & upload verification on device)
+- **Features Implemented:**
+  - `TelegramGateway` abstraction + `TdlibTelegramGateway` (`tdlib: ^1.8.56` native `libtdjson.so`, Keystore-backed `databaseEncryptionKey` via `SecureVault`, phone/OTP/2FA auth, E.164 normalization, `InputMessageDocument` uncompressed upload with byte progress, atomic `.part` download, batch `GetMessage` integrity probes, `DeleteMessages`, `GetChatHistory` pagination).
+  - `UploadRepository`, `TelegramUploadWorker` (serial upload queue, SHA-256 duplicate upload prevention, auth expiry/network stop, auto metadata backup every 25 changes), `TelegramMediaCache` (on-demand remote Saved Messages cache wired into `_ZoomablePhotoPage` and `VideoPlayerSurface`).
+  - `IntegrityAndBackupService` (batch integrity checking, full v2 + Python v1 JSON metadata snapshot backup/restore to Saved Messages, Telethon-to-TDLib message ID mapping, lossless Saved Messages scan + unmarked media detection + idempotent `applyRestore`).
+  - `TelegramConnectScreen` (`/telegram` route with **Restore from Telegram** scan/confirm flow) + `MediaService` remote deletion & upload trigger + startup `telegramBootstrapProvider` + `MediaTile` remote-only badge/cache fallback.
+- **Files Created:**
+  - `mobile/lib/services/telegram_service/telegram_models.dart`, `telegram_gateway.dart`, `tdlib_telegram_gateway.dart`, `telegram_media_cache.dart`, `telegram_upload_worker.dart`
+  - `mobile/lib/services/backup_service/integrity_and_backup_service.dart`
+  - `mobile/lib/core/database/repositories/upload_repository.dart`
+  - `mobile/lib/features/telegram/telegram_connect_screen.dart`
+  - `mobile/test/services/telegram_and_backup_test.dart`, `mobile/test/features/telegram_connect_screen_test.dart`, `mobile/integration_test/phase6_telegram_test.dart`
+- **Files Modified:**
+  - `mobile/pubspec.yaml`, `mobile/android/build.gradle.kts`, `mobile/lib/core/security/secure_vault.dart`, `mobile/lib/app/providers/app_providers.dart`, `mobile/lib/app/app.dart`, `mobile/lib/app/router/app_router.dart`, `mobile/lib/services/media_service/media_service.dart`, `mobile/lib/features/media_viewer/media_viewer_screen.dart`, `mobile/lib/features/media_viewer/video_player_surface.dart`
+- **Commands Verified:**
+  - `dart format --output=none --set-exit-if-changed lib test integration_test` → 0 changes
+  - `flutter analyze` → `No issues found!`
+  - `flutter test --no-pub` → `00:19 +34: All tests passed!`
+  - `flutter build apk --debug --target-platform android-arm64` → built `build/app/outputs/flutter-apk/app-debug.apk` (`26.6s`), installed & cold-launched (`Status: ok`) on `001186478009300`.
+  - `flutter test --no-pub integration_test/phase6_telegram_test.dart -d 001186478009300` → `00:07 +1: All tests passed!` (native `libtdjson.so` initialization + `SetTdlibParameters` verified on `A015`)
+- **Bugs Fixed:**
+  - Configured `:tdlib` AGP namespace & `compileSdkVersion 37` in `mobile/android/build.gradle.kts`.
+  - Fixed `UploadRepository.requeueFailedUploads` `DoUpdate(target: [mediaId])` to avoid unique index constraint error on `upload_jobs.media_id`.
+  - Switched `TdRuntime.start` to `checkVersion: false` because `tdlib 1.8.56` ships TDLib `1.8.15` `libtdjson.so`, and used `GetMessage` instead of `GetMessages` to avoid nullable list element cast crashes on deleted messages.
+- **Blocking Gate Before Marking Phase 6 `PASSED`:**
+  - Live Telegram authentication (real `api_id`, `api_hash`, phone, OTP, optional 2FA) + real Saved Messages upload, integrity check, and metadata backup/restore verification.
+
+---
+
+## Phase 6.1 & 6.3 — Backup Queue Backfill + Custom Logo Branding (2026-12-12)
+
+- **Status:** `PASSED` (verified on unit suite + real device `d8f962c2` / `RMX1921`)
+- **Plan Document:** `mobile/PHASED_EXECUTION_PLAN.md` (covers Phases 6.1–6.4 and Phases 7–10)
+- **Changes Implemented:**
+  - **Phase 6.1 (Backup Previous Vault Files Fix):**
+    - Added `UploadRepository.ensureUploadJobsForUnbackedUpMedia(includeFailed: ...)` so non-trashed `media_items` missing `telegram_message_id` (including orphaned or earlier `'queued'`/`'uploading'` rows) are automatically queued before processing.
+    - Updated `TelegramUploadWorker.processPendingUploads()` to coalesce concurrent callers onto a shared `_inFlight` future and auto-backfill missing `upload_jobs`.
+    - Fixed `MediaService.retryProcessing()` to trigger `onMediaQueuedForUpload` alongside thumbnail retries, and updated `TelegramConnectScreen._uploadQueuedNow()` to surface accurate queue/failure status.
+  - **Phase 6.3 (Custom Logo & Adaptive App Icon):**
+    - Extracted crisp transparent `infinityvault_mark.png` + stored original `infinityvault_logo.png` under `mobile/assets/branding/`.
+    - Generated Android `mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher.png`, `drawable/ic_launcher_foreground.png`, `values/colors.xml`, and `mipmap-anydpi-v26/ic_launcher.xml`.
+    - Wired `infinityvault_mark.png` into `SplashScreen` and `OnboardingScreen`.
+- **Commands Verified:**
+  - `dart format lib test integration_test`
+  - `flutter analyze --fatal-infos --fatal-warnings` → `No issues found!`
+  - `flutter test --no-pub` → `35/35` unit & widget tests passed
+  - `flutter test --no-pub integration_test/phase6_telegram_test.dart -d d8f962c2` → `All tests passed!` (native TDLib + UI verified on `RMX1921`)
+  - `flutter test --no-pub integration_test/foundation_and_db_test.dart -d d8f962c2` → `All tests passed!`
+  - `flutter build apk --debug --target-platform android-arm64` + `adb -s d8f962c2 install -r build/app/outputs/flutter-apk/app-debug.apk` → `Performing Streamed Install: Success`
+
+---
+
+## Phase 6.2 & 6.4 — Device Folder Auto-Backup + Timeline/Viewer Polish (2026-12-12)
+
+- **Status:** `PASSED` (verified on 41 unit/widget tests + real device `001186478009300` / `A015`)
+- **Changes Implemented:**
+  - **Phase 6.2 (`photo_manager` Device Folder Auto-Backup & `WorkManager` Sync):**
+    - Added `photo_manager: ^3.12.0`, `connectivity_plus: ^7.3.2`, and `workmanager: ^0.10.10` + Android permissions (`ACCESS_NETWORK_STATE`, `RECEIVE_BOOT_COMPLETED`, `WAKE_LOCK`).
+    - Added `MediaService.registerDeviceFile()` to index external device files without duplicating them inside `uploads/`, and guarded `permanentlyDelete()` so external camera-roll files are never deleted from disk.
+    - Implemented `DeviceBackupService` (Drift settings, folder checklist, seen-asset tracking, SHA-256 deduplication, Wi-Fi-only constraint check, chunked thumbnail/upload processing every 15 items, pause/cancel).
+    - Implemented `DeviceBackupScheduler` + `infinityVaultWorkmanagerDispatcher` periodic 15-minute WorkManager background backup task, foreground auto-sync trigger on app launch, and `/device-backup` UI (`DeviceBackupScreen`) linked from Settings, Telegram Connect, and Gallery Import sheet.
+  - **Phase 6.4 (Immich / Google Photos Timeline & Viewer UX):**
+    - Added Gallery column density switcher + two-finger pinch column adjustment, active backup progress banner, and right-edge draggable `_TimelineScrubber` with floating date pill.
+    - Added MediaViewer vertical swipe-up (`ViewerInfoSheet`) and swipe-down-to-dismiss with backdrop fade & scale (while disabling `InteractiveViewer` single-finger pan when unzoomed).
+- **Commands Verified:**
+  - `dart format lib test integration_test` → formatted 73 files cleanly
+  - `flutter analyze --fatal-infos --fatal-warnings` → `No issues found!`
+  - `flutter test --no-pub -j 2` → `41/41` unit & widget tests passed (including `test/services/device_backup_test.dart`)
+  - `flutter test --no-pub integration_test/foundation_and_db_test.dart -d 001186478009300` → `All tests passed!`
+  - `flutter test --no-pub integration_test/phase6_telegram_test.dart -d 001186478009300` → `All tests passed!`
