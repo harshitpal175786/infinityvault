@@ -7,6 +7,29 @@
 
 ---
 
+## UX 2 · Right-edge date scrubber · 2026-12-15
+
+The handle now tracks small scrolls, retains the finger's grab point and stays at the chosen date after a jump. The handle and date label update independently of the gallery. Loaded grid previews move at most once per display frame. For dates outside the loaded page, the label previews the month and releasing loads that month. Cancellation restores the previous position.
+
+Both profile samples on RMX1921 used four alternating full-track drags of 72 moves spaced 16 ms apart in the isolated 10,000-row gallery. The date pill appeared on all four drags in each run. These samples include settling after release and exclude startup.
+
+| Scrubber | Build or raster over 16.67 ms | 95th percentile build time |
+|---|---|---|
+| Before | 149 / 293 (50.9%) | 28.95 ms |
+| Updated | 9 / 296 (3.0%) | 6.24 ms |
+
+Strict analysis and all 60 local tests passed. The updated tests check small movements, reversals, cancellation, release position and that dragging through unloaded dates leaves the grid unchanged until release. This scripted profile comparison measures a synthetic gallery. It does not measure Telegram network latency or predict every gesture on a personal library.
+
+## UX 2 · Android startup recheck · 2026-12-15
+
+The RMX1921 crash log showed TDLib aborting the process when two threads called `td_receive` concurrently. A Dart singleton only covered one isolate. The receiver now claims a shared registration before polling. WorkManager closes its client and receiver at task completion, yields between uploads when the app opens, and retries if the app already owns the receiver. The polling loop processes shutdown messages and watches for the owning isolate to exit.
+
+The new native probe in `integration_test/support/tdlib_receiver_probe.dart` uses separate Dart isolates and the bundled library to exercise background-first startup, a competing background start and an owner exiting without cleanup. It uses a version query without logging in. The queue test verifies that a second worker can finish the remaining jobs without repeating the first upload. Live transfers and Android's periodic scheduling are separate checks.
+
+Strict analysis and 57 local tests passed. The isolated RMX1921 app passed four cold launches and another after the final startup guard change. The final 10,000-row sample recorded 5 of 826 frames over 16.67 ms and 214.4 MiB PSS. This run also loaded TDLib, so the memory measurement includes the native probe.
+
+The regular debug APK was updated in place with the original install timestamp intact. The launch command timed out while the notification shade had focus. The same process subsequently showed MainActivity in the foreground and TDLib reported `connectionStateReady` without a new crash or a second launch command. Android logged 90 skipped frames during startup. Startup latency needs separate profiling.
+
 ## UX 2 · Gallery, selection and memory · 2026-12-14
 
 **Implemented and tested.** Gallery tiles use a 2,048-entry asynchronous thumbnail index with per-item notifications. Pull down to retry failed previews. Offline thumbnails stay on disk. Image decoding follows tile size, the decoded image cache is capped at 64 MiB and 300 entries, and unused originals are evicted when viewer pages close. Hold and drag to select or deselect a range, including across dates. Drag near an edge to scroll.

@@ -6,7 +6,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../../app/providers/app_providers.dart';
-import '../../core/database/repositories/media_repository.dart';
 import '../../services/media_service/media_picker_service.dart';
 import '../../shared/models/media_filter.dart';
 import '../../shared/widgets/empty_state_view.dart';
@@ -34,10 +33,19 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen>
   int? _columnOverride;
   double? _pinchStartDistance;
   int _pinchStartColumns = 3;
-  final _scrollFraction = ValueNotifier<double>(0);
-  bool _isScrubbing = false;
-  String? _scrubLabel;
-  String? _scrubTargetYearMonth;
+  final _scrubber = ValueNotifier<(double, String?)>((0, null));
+  bool get _isScrubbing => _scrubber.value.$2 != null;
+  int? _previewFrame;
+  double _dragOrigin = 0;
+  double _dragStartFraction = 0;
+  double _windowStart = 0;
+  double _windowEnd = 1;
+  int _gestureId = 0;
+  String? _anchorMonth;
+  double _anchorFraction = 0;
+  Object? _scaleSource;
+  late TimelineScale _scale;
+  final _monthLabels = <String, String>{};
   static final DateFormat _bucketFormat = DateFormat('MMM yyyy');
 
   @override
@@ -49,7 +57,8 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen>
   @override
   void dispose() {
     _edgeTicker.dispose();
-    _scrollFraction.dispose();
+    _cancelPreview();
+    _scrubber.dispose();
     _scrollController
       ..removeListener(_onScroll)
       ..dispose();
@@ -63,13 +72,14 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen>
       ref.read(galleryControllerProvider.notifier).loadMore();
     }
     if (!_isScrubbing && position.maxScrollExtent > 0) {
-      final fraction = (position.pixels / position.maxScrollExtent).clamp(
+      final local = (position.pixels / position.maxScrollExtent).clamp(
         0.0,
         1.0,
       );
-      if ((fraction - _scrollFraction.value).abs() >= 0.02) {
-        _scrollFraction.value = fraction;
-      }
+      _scrubber.value = (
+        _windowStart + local * (_windowEnd - _windowStart),
+        null,
+      );
     }
   }
 
@@ -278,41 +288,33 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen>
     }
   }
 
-  String _sectionLabelForFraction(
-    List<TimelineSection> sections,
-    double fraction,
-  ) {
-    if (sections.isEmpty) return '';
-    final totalItems = sections.fold<int>(
-      0,
-      (sum, section) => sum + section.items.length,
-    );
-    if (totalItems <= 0) return sections.first.label;
-    final targetItem = (fraction.clamp(0.0, 1.0) * (totalItems - 1)).round();
-    var cursor = 0;
-    for (final section in sections) {
-      cursor += section.items.length;
-      if (targetItem < cursor) {
-        return section.label;
-      }
+  void _updateScale(GalleryState gallery) {
+    final months = gallery.dateBuckets;
+    final source = months.isEmpty ? _sections : months;
+    if (!identical(_scaleSource, source)) {
+      _scaleSource = source;
+      _scale = TimelineScale(
+        months.isEmpty
+            ? _sections.map((section) => section.items.length)
+            : months.map((month) => month.count),
+      );
     }
-    return sections.last.label;
-  }
 
-  TimelineDateBucket? _bucketForFraction(
-    List<TimelineDateBucket> buckets,
-    double fraction,
-  ) {
-    if (buckets.isEmpty) return null;
-    final total = buckets.fold<int>(0, (sum, b) => sum + b.count);
-    if (total <= 0) return buckets.first;
-    final target = (fraction.clamp(0.0, 1.0) * (total - 1)).round();
-    var cursor = 0;
-    for (final bucket in buckets) {
-      cursor += bucket.count;
-      if (target < cursor) return bucket;
+    // The visible page can be a small window into a much longer timeline.
+    final month = gallery.activeJumpYearMonth;
+    if (month == null) {
+      _anchorMonth = null;
+      _anchorFraction = 0;
     }
-    return buckets.last;
+    _windowStart = month == _anchorMonth ? _anchorFraction : 0;
+    _windowEnd = 1;
+    if (months.length > 1 && gallery.nextCursor != null) {
+      final index = month == null
+          ? 0
+          : months.indexWhere((m) => m.yearMonth == month);
+      final loaded = _scale.loadedShare(index, gallery.items.length);
+      _windowEnd = _windowStart + (1 - _windowStart) * loaded;
+    }
   }
 
   String _formatYearMonth(String ym) {
@@ -324,46 +326,93 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen>
     return _bucketFormat.format(DateTime(y, m, 1));
   }
 
-  void _scrubToFraction(
-    double fraction,
-    List<TimelineSection> sections,
-    List<TimelineDateBucket> buckets,
-  ) {
-    final clamped = fraction.clamp(0.0, 1.0);
-    _isScrubbing = true;
-    if (_scrollController.hasClients) {
-      final maxExtent = _scrollController.position.maxScrollExtent;
-      if (maxExtent > 0) {
-        _scrollController.jumpTo(maxExtent * clamped);
+  void _scrubToFraction(double fraction, GalleryState gallery) {
+    if (!_isScrubbing) {
+      _gestureId++;
+      _dragStartFraction = _scrubber.value.$1;
+      _dragOrigin = _scrollController.offset;
+      // Cancel a fling once, even for dates outside the loaded window.
+      if (_scrollController.position.isScrollingNotifier.value) {
+        _scrollController.jumpTo(_dragOrigin);
       }
     }
-    final bucket = _bucketForFraction(buckets, clamped);
-    final label = bucket != null
-        ? _formatYearMonth(bucket.yearMonth)
-        : _sectionLabelForFraction(sections, clamped);
-    setState(() {
-      _scrollFraction.value = clamped;
-      _scrubLabel = label;
-      _scrubTargetYearMonth = bucket?.yearMonth;
+    final index = _scale.indexAt(fraction);
+    final months = gallery.dateBuckets;
+    final label = months.isEmpty
+        ? _sections[index].label
+        : _monthLabels.putIfAbsent(
+            months[index].yearMonth,
+            () => _formatYearMonth(months[index].yearMonth),
+          );
+    _scrubber.value = (fraction, label);
+
+    // Input events can outpace display refresh. Only lay out the latest
+    // position each frame, never scroll through unrelated photos for a date
+    // that has to be loaded from Drift.
+    _previewFrame ??= SchedulerBinding.instance.scheduleFrameCallback((_) {
+      _previewFrame = null;
+      _previewLoaded(_scrubber.value.$1);
     });
+  }
+
+  void _previewLoaded(double fraction) {
+    if (!_scrollController.hasClients ||
+        _windowEnd <= _windowStart ||
+        fraction < _windowStart ||
+        fraction > _windowEnd) {
+      return;
+    }
+    final local = (fraction - _windowStart) / (_windowEnd - _windowStart);
+    final position = _scrollController.position;
+    final target = local * position.maxScrollExtent;
+    if (target != position.pixels) _scrollController.jumpTo(target);
+  }
+
+  void _cancelPreview() {
+    final frame = _previewFrame;
+    if (frame != null) {
+      SchedulerBinding.instance.cancelFrameCallbackWithId(frame);
+    }
+    _previewFrame = null;
+  }
+
+  void _cancelScrub() {
+    if (!_isScrubbing) return;
+    _cancelPreview();
+    if (_scrollController.hasClients) _scrollController.jumpTo(_dragOrigin);
+    _scrubber.value = (_dragStartFraction, null);
   }
 
   Future<void> _finishScrub(GalleryState gallery) async {
     if (!_isScrubbing) return;
-    final targetYm = _scrubTargetYearMonth;
-    _scrubTargetYearMonth = null;
-    if (mounted) {
-      setState(() => _isScrubbing = false);
+    _cancelPreview();
+    final fraction = _scrubber.value.$1;
+    if (gallery.dateBuckets.length <= 1) {
+      _previewLoaded(fraction);
+      _scrubber.value = (fraction, null);
+      return;
     }
-    if (targetYm == null || gallery.dateBuckets.length <= 1) return;
-    await ref.read(galleryControllerProvider.notifier).jumpToMonth(targetYm);
-    _returnToTop();
+
+    final id = _gestureId;
+    final month = gallery.dateBuckets[_scale.indexAt(fraction)].yearMonth;
+    _scrubber.value = (fraction, null);
+    final controller = ref.read(galleryControllerProvider.notifier);
+    if (fraction == 0) {
+      await controller.clearJumpToMonth();
+    } else if (month != gallery.activeJumpYearMonth) {
+      await controller.jumpToMonth(month);
+    }
+    if (!mounted || id != _gestureId) return;
+    _anchorMonth = fraction == 0 ? null : month;
+    _anchorFraction = fraction;
+    _updateScale(ref.read(galleryControllerProvider).requireValue);
+    _returnToTop(fraction);
   }
 
-  void _returnToTop() {
+  void _returnToTop([double fraction = 0]) {
     if (!mounted) return;
     if (_scrollController.hasClients) _scrollController.jumpTo(0);
-    _scrollFraction.value = 0;
+    _scrubber.value = (fraction, null);
   }
 
   void _toggleSelection(String id) {
@@ -539,6 +588,7 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen>
       _ids = [for (final item in gallery.items) item.id];
       _itemIndex = {for (var i = 0; i < _ids.length; i++) _ids[i]: i};
     }
+    _updateScale(gallery);
     final sections = _sections;
     final width = MediaQuery.sizeOf(context).width;
     final crossAxisCount = _effectiveCrossAxisCount(width);
@@ -1151,19 +1201,11 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen>
                     ),
                     if (showScrubber)
                       Positioned.fill(
-                        child: ValueListenableBuilder<double>(
-                          valueListenable: _scrollFraction,
-                          builder: (_, fraction, _) => _TimelineScrubber(
-                            fraction: fraction,
-                            isScrubbing: _isScrubbing,
-                            activeLabel: _scrubLabel,
-                            onScrub: (f) => _scrubToFraction(
-                              f,
-                              sections,
-                              gallery.dateBuckets,
-                            ),
-                            onScrubEnd: () => _finishScrub(gallery),
-                          ),
+                        child: _TimelineScrubber(
+                          position: _scrubber,
+                          onScrub: (f) => _scrubToFraction(f, gallery),
+                          onScrubEnd: () => _finishScrub(gallery),
+                          onScrubCancel: _cancelScrub,
                         ),
                       ),
                   ],
@@ -1177,115 +1219,142 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen>
   }
 }
 
-class _TimelineScrubber extends StatelessWidget {
+class _TimelineScrubber extends StatefulWidget {
   const _TimelineScrubber({
-    required this.fraction,
-    required this.isScrubbing,
-    required this.activeLabel,
+    required this.position,
     required this.onScrub,
     required this.onScrubEnd,
+    required this.onScrubCancel,
   });
 
-  final double fraction;
-  final bool isScrubbing;
-  final String? activeLabel;
+  final ValueNotifier<(double, String?)> position;
   final ValueChanged<double> onScrub;
   final VoidCallback onScrubEnd;
+  final VoidCallback onScrubCancel;
+
+  @override
+  State<_TimelineScrubber> createState() => _TimelineScrubberState();
+}
+
+class _TimelineScrubberState extends State<_TimelineScrubber> {
+  static const _height = 36.0;
+  double _grab = _height / 2;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     return LayoutBuilder(
       builder: (context, constraints) {
-        const handleSize = 36.0;
-        final trackHeight = (constraints.maxHeight - 32).clamp(
-          handleSize,
+        final usable = (constraints.maxHeight - 32 - _height).clamp(
+          1.0,
           double.infinity,
         );
-        final usable = (trackHeight - handleSize).clamp(1.0, double.infinity);
-        final top = 16 + fraction.clamp(0.0, 1.0) * usable;
+        void move(double y) =>
+            widget.onScrub(((y - _grab) / usable).clamp(0.0, 1.0));
 
+        Widget handle(bool active) => RepaintBoundary(
+          child: Container(
+            key: const Key('timeline_scrubber_handle'),
+            width: 28,
+            height: _height,
+            decoration: BoxDecoration(
+              color: active
+                  ? colors.primary
+                  : colors.surfaceContainerHighest.withValues(alpha: 0.9),
+              borderRadius: BorderRadius.circular(14),
+              boxShadow: const [
+                BoxShadow(
+                  blurRadius: 4,
+                  color: Colors.black26,
+                  offset: Offset(0, 1),
+                ),
+              ],
+            ),
+            child: Icon(
+              Icons.unfold_more_rounded,
+              size: 16,
+              color: active ? colors.onPrimary : colors.onSurfaceVariant,
+            ),
+          ),
+        );
+
+        final idle = handle(false);
+        final active = handle(true);
         return Stack(
           children: [
-            if (isScrubbing && activeLabel != null && activeLabel!.isNotEmpty)
-              Positioned(
-                right: 52,
-                top: (top - 2).clamp(8.0, constraints.maxHeight - 44),
-                child: Material(
-                  key: const Key('timeline_scrubber_pill'),
-                  elevation: 4,
-                  color: theme.colorScheme.inverseSurface,
-                  borderRadius: BorderRadius.circular(20),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 8,
-                    ),
-                    child: Text(
-                      activeLabel!,
-                      style: theme.textTheme.labelLarge?.copyWith(
-                        color: theme.colorScheme.onInverseSurface,
-                        fontWeight: FontWeight.w600,
+            Positioned(
+              right: 2,
+              top: 16,
+              bottom: 16,
+              width: 40,
+              // Flutter can report an accepted drag as ended on cancellation.
+              // Restore the original position before that end callback runs.
+              child: Listener(
+                onPointerCancel: (_) => widget.onScrubCancel(),
+                child: GestureDetector(
+                  key: const Key('timeline_scrubber_track'),
+                  behavior: HitTestBehavior.translucent,
+                  onVerticalDragDown: (details) {
+                    final dy =
+                        details.localPosition.dy -
+                        widget.position.value.$1 * usable;
+                    // Keep the point the user grabbed under their finger.
+                    _grab = dy >= 0 && dy <= _height ? dy : _height / 2;
+                  },
+                  onVerticalDragStart: (details) =>
+                      move(details.localPosition.dy),
+                  onVerticalDragUpdate: (details) =>
+                      move(details.localPosition.dy),
+                  onVerticalDragEnd: (_) => widget.onScrubEnd(),
+                  onVerticalDragCancel: widget.onScrubCancel,
+                  child: Align(
+                    alignment: Alignment.topRight,
+                    child: ValueListenableBuilder<(double, String?)>(
+                      valueListenable: widget.position,
+                      builder: (_, value, _) => Transform.translate(
+                        offset: Offset(-2, value.$1 * usable),
+                        child: value.$2 == null ? idle : active,
                       ),
                     ),
                   ),
                 ),
               ),
+            ),
             Positioned(
-              key: const ValueKey('timeline_track_position'),
-              right: 2,
-              top: 16,
-              bottom: 16,
-              width: 34,
-              child: GestureDetector(
-                key: const Key('timeline_scrubber_track'),
-                behavior: HitTestBehavior.translucent,
-                onVerticalDragStart: (details) => onScrub(
-                  ((details.localPosition.dy - handleSize / 2) / usable).clamp(
-                    0.0,
-                    1.0,
-                  ),
-                ),
-                onVerticalDragUpdate: (details) => onScrub(
-                  ((details.localPosition.dy - handleSize / 2) / usable).clamp(
-                    0.0,
-                    1.0,
-                  ),
-                ),
-                onVerticalDragEnd: (_) => onScrubEnd(),
-                onVerticalDragCancel: onScrubEnd,
-                child: Stack(
-                  children: [
-                    Positioned(
-                      right: 2,
-                      top: (top - 16).clamp(0.0, usable),
-                      child: Container(
-                        width: 28,
-                        height: handleSize,
-                        decoration: BoxDecoration(
-                          color: isScrubbing
-                              ? theme.colorScheme.primary
-                              : theme.colorScheme.surfaceContainerHighest
-                                    .withValues(alpha: 0.9),
-                          borderRadius: BorderRadius.circular(14),
-                          boxShadow: const [
-                            BoxShadow(
-                              blurRadius: 4,
-                              color: Colors.black26,
-                              offset: Offset(0, 1),
+              right: 52,
+              top: 14,
+              child: IgnorePointer(
+                child: ValueListenableBuilder<(double, String?)>(
+                  valueListenable: widget.position,
+                  builder: (_, value, _) {
+                    final label = value.$2;
+                    if (label == null) return const SizedBox.shrink();
+                    return Transform.translate(
+                      offset: Offset(0, value.$1 * usable),
+                      child: RepaintBoundary(
+                        child: Material(
+                          key: const Key('timeline_scrubber_pill'),
+                          elevation: 4,
+                          color: colors.inverseSurface,
+                          borderRadius: BorderRadius.circular(20),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 8,
                             ),
-                          ],
-                        ),
-                        child: Icon(
-                          Icons.unfold_more_rounded,
-                          size: 16,
-                          color: isScrubbing
-                              ? theme.colorScheme.onPrimary
-                              : theme.colorScheme.onSurfaceVariant,
+                            child: Text(
+                              label,
+                              style: theme.textTheme.labelLarge?.copyWith(
+                                color: colors.onInverseSurface,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                    );
+                  },
                 ),
               ),
             ),

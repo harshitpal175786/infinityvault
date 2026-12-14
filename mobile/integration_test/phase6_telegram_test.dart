@@ -12,8 +12,15 @@ import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import 'support/tdlib_receiver_probe.dart';
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'TDLib serializes foreground and background receivers and survives engine exit',
+    probeReceiverHandoff,
+  );
 
   testWidgets('Phase 6 native TDLib initialization and Telegram UI on device', (
     tester,
@@ -57,6 +64,7 @@ void main() {
       (s) => s['@type'] == 'authorizationStateWaitPhoneNumber',
     );
     await probeClient.close();
+    await runtime.close();
     await Directory(probeDbDir).delete(recursive: true);
 
     final dbFile = File(p.join(paths.databaseDir.path, 'phase6_it.db'));

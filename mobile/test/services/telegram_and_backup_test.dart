@@ -604,6 +604,42 @@ void main() {
     expect(await cached.readAsBytes(), [1, 2, 3, 4]);
   });
 
+  test(
+    'a background handoff leaves remaining uploads queued for the app',
+    () async {
+      gateway.stage = TelegramAuthStage.ready;
+      for (var i = 0; i < 2; i++) {
+        final file = File(p.join(paths.uploadsDir.path, 'photo$i.jpg'));
+        await file.writeAsBytes([i]);
+        await mediaRepo.createMedia(
+          originalName: p.basename(file.path),
+          mediaType: 'photo',
+          mimeType: 'image/jpeg',
+          sizeBytes: 1,
+          captureTime: '2026-01-10T10:00:00Z',
+          captureSource: 'EXIF',
+          localPath: paths.toRelative(file.path),
+          checksum: 'photo$i',
+        );
+      }
+      final background = TelegramUploadWorker(
+        db,
+        mediaRepo,
+        uploadRepo,
+        paths,
+        gateway,
+        AppLogger(),
+        shouldYield: () => gateway.uploadCallCount > 0,
+      );
+      addTearDown(background.dispose);
+      expect(await background.processPendingUploads(), 1);
+      expect(await uploadRepo.listPendingJobs(), hasLength(1));
+      expect(await uploadWorker.processPendingUploads(), 1);
+      expect(gateway.uploadCallCount, 2);
+      expect(await uploadRepo.listPendingJobs(), isEmpty);
+    },
+  );
+
   test('backfills orphaned un-backed-up previous media and coalesces concurrent upload runs', () async {
     await gateway.configureAndInitialize(
       apiId: 12345,

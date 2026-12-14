@@ -13,9 +13,10 @@ import 'telegram_models.dart';
 /// using raw JSON maps via [RawTdRuntime] so TDLib schema drift between
 /// `libtdjson.so` and Dart TL wrappers can never drop or time out responses.
 class TdlibTelegramGateway implements TelegramGateway {
-  TdlibTelegramGateway(this._logger);
+  TdlibTelegramGateway(this._logger, {this.onForegroundRequested});
 
   final AppLogger _logger;
+  final void Function()? onForegroundRequested;
 
   RawTdRuntime? _runtime;
   StreamSubscription<Object>? _runtimeErrorSub;
@@ -67,7 +68,9 @@ class TdlibTelegramGateway implements TelegramGateway {
     await io.Directory(p.join(tdlibDirectory, 'files')).create(recursive: true);
 
     try {
-      final runtime = await RawTdRuntime.start(logVerbosityLevel: 1);
+      final runtime = await RawTdRuntime.start(
+        onForegroundRequested: onForegroundRequested,
+      );
       _runtime = runtime;
       _runtimeErrorSub ??= runtime.errors.listen((err) {
         _logger.warning('TDLib', 'TDLib runtime error', err);
@@ -420,6 +423,15 @@ class TdlibTelegramGateway implements TelegramGateway {
     if (client != null && !client.isClosed) {
       await client.close();
     }
+  }
+
+  /// Finish a headless task without logging out or deleting the session.
+  Future<void> close() async {
+    await _tearDownClientOnly();
+    await _runtimeErrorSub?.cancel();
+    _runtimeErrorSub = null;
+    await _runtime?.close();
+    _runtime = null;
   }
 
   RawTdClient _requireInitializedClient() {

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io' show Platform;
 import 'dart:isolate';
+import 'dart:ui' show IsolateNameServer;
 
 import 'package:ffi/ffi.dart';
 
@@ -98,11 +99,22 @@ class _TdJsonBindings {
 }
 
 class _WorkerStartConfig {
-  const _WorkerStartConfig({required this.events, this.libraryPath});
+  const _WorkerStartConfig({
+    required this.events,
+    required this.owner,
+    required this.background,
+    this.libraryPath,
+  });
 
   final SendPort events;
+  final Isolate owner;
+  final bool background;
   final String? libraryPath;
 }
+
+// TDLib's td_receive is process-wide. Dart statics are local to an isolate,
+// including when WorkManager creates a second Flutter engine.
+const _receiverName = 'dev.infinityvault.tdlib.receiver';
 
 const Set<String> _wantedUpdateTypes = {
   'updateAuthorizationState',
@@ -112,82 +124,109 @@ const Set<String> _wantedUpdateTypes = {
   'updateMessageSendFailed',
 };
 
-void _tdReceiveWorkerMain(_WorkerStartConfig config) {
+Future<void> _tdReceiveWorkerMain(_WorkerStartConfig config) async {
   _TdJsonBindings.ensureLoaded(config.libraryPath);
 
   final control = ReceivePort();
   var stopped = false;
+  var orphaned = false;
+  final clients = <int>{};
   control.listen((msg) {
     if (msg == 'stop') {
       stopped = true;
+    } else if (msg == 'ownerExited') {
+      orphaned = stopped = true;
+    } else if (msg == 'yield' && config.background) {
+      config.events.send('yield');
+    } else if (msg is int) {
+      clients.add(msg);
     }
   });
-  config.events.send(control.sendPort);
-
-  final batch = <Map<String, dynamic>>[];
-  while (!stopped) {
-    try {
-      final raw = _TdJsonBindings.receiveJson(1.0);
-      if (raw == null) {
-        if (batch.isNotEmpty) {
-          config.events.send(List<Map<String, dynamic>>.from(batch));
-          batch.clear();
-        }
-        continue;
+  config.owner.addOnExitListener(control.sendPort, response: 'ownerExited');
+  var acquired = false;
+  try {
+    final waiting = Stopwatch()..start();
+    SendPort? notifiedOwner;
+    while (!stopped) {
+      acquired = IsolateNameServer.registerPortWithName(
+        control.sendPort,
+        _receiverName,
+      );
+      if (acquired) break;
+      // Never steal a live registration, even if the engine stops responding.
+      if (config.background || waiting.elapsed >= const Duration(minutes: 10)) {
+        config.events.send('busy');
+        return;
       }
-      final decoded = jsonDecode(raw);
-      if (decoded is! Map<String, dynamic>) continue;
-
-      final type = decoded['@type'] as String?;
-      final hasExtra = decoded.containsKey('@extra');
-      // Forward all direct RPC responses (`@extra`) and relevant updates,
-      // skipping unrelated noisy updates (e.g. reactions/chat list) whose
-      // fields differ across TDLib native versions.
-      if (hasExtra || (type != null && _wantedUpdateTypes.contains(type))) {
-        batch.add(decoded);
-        if (batch.length >= 16) {
-          config.events.send(List<Map<String, dynamic>>.from(batch));
-          batch.clear();
-        }
+      // Don't block the UI or interrupt an upload in progress.
+      final owner = IsolateNameServer.lookupPortByName(_receiverName);
+      if (owner != notifiedOwner) {
+        owner?.send('yield');
+        notifiedOwner = owner;
       }
-
-      // Drain buffered events without blocking.
-      while (!stopped && batch.length < 16) {
-        final nextRaw = _TdJsonBindings.receiveJson(0.0);
-        if (nextRaw == null) break;
-        final nextDecoded = jsonDecode(nextRaw);
-        if (nextDecoded is! Map<String, dynamic>) continue;
-        final nextType = nextDecoded['@type'] as String?;
-        final nextHasExtra = nextDecoded.containsKey('@extra');
-        if (nextHasExtra ||
-            (nextType != null && _wantedUpdateTypes.contains(nextType))) {
-          batch.add(nextDecoded);
-        }
-      }
-
-      if (batch.isNotEmpty) {
-        config.events.send(List<Map<String, dynamic>>.from(batch));
-        batch.clear();
-      }
-    } catch (error) {
-      if (batch.isNotEmpty) {
-        config.events.send(List<Map<String, dynamic>>.from(batch));
-        batch.clear();
-      }
-      config.events.send(<String, dynamic>{
-        '@type': '_tdReceiveFatal',
-        'error': error.toString(),
-      });
-      break;
+      await Future<void>.delayed(const Duration(milliseconds: 250));
     }
+    if (stopped) return;
+    config.events.send(control.sendPort);
+
+    final batch = <Map<String, dynamic>>[];
+    while (!stopped) {
+      for (var i = 0; i < 16; i++) {
+        final raw = _TdJsonBindings.receiveJson(i == 0 ? 0.25 : 0);
+        if (raw == null) break;
+        final event = jsonDecode(raw);
+        if (event is! Map<String, dynamic>) continue;
+        if (event['@type'] == 'updateAuthorizationState' &&
+            event['authorization_state']?['@type'] ==
+                'authorizationStateClosed') {
+          clients.remove(event['@client_id']);
+        }
+        if (event.containsKey('@extra') ||
+            _wantedUpdateTypes.contains(event['@type'])) {
+          batch.add(event);
+        }
+      }
+      if (batch.isNotEmpty) {
+        config.events.send(batch);
+        batch.clear();
+      }
+      // A synchronous receive loop starves the control port, including stop.
+      await Future<void>.delayed(Duration.zero);
+    }
+    if (orphaned) {
+      // An Android engine can disappear without running Dart dispose hooks.
+      for (final id in clients) {
+        _TdJsonBindings.sendJson(id, '{"@type":"close"}');
+      }
+      final elapsed = Stopwatch()..start();
+      while (clients.isNotEmpty &&
+          elapsed.elapsed < const Duration(seconds: 15)) {
+        final raw = _TdJsonBindings.receiveJson(0.25);
+        if (raw == null) continue;
+        final event = jsonDecode(raw);
+        if (event['@type'] == 'updateAuthorizationState' &&
+            event['authorization_state']?['@type'] ==
+                'authorizationStateClosed') {
+          clients.remove(event['@client_id']);
+        }
+      }
+    }
+  } catch (error) {
+    config.events.send(<String, dynamic>{
+      '@type': '_tdReceiveFatal',
+      'error': error.toString(),
+    });
+  } finally {
+    if (acquired) IsolateNameServer.removePortNameMapping(_receiverName);
+    config.owner.removeOnExitListener(control.sendPort);
+    control.close();
   }
-  control.close();
 }
 
 /// Process-wide raw JSON TDLib runtime immune to TL schema drift between
 /// `libtdjson.so` and generated Dart model wrappers.
 class RawTdRuntime {
-  RawTdRuntime._(this._libraryPath);
+  RawTdRuntime._(this._libraryPath, this._onForegroundRequested);
 
   static RawTdRuntime? _instance;
   static Future<RawTdRuntime>? _starting;
@@ -195,13 +234,16 @@ class RawTdRuntime {
   static RawTdRuntime? get instance => _instance;
 
   final String? _libraryPath;
+  final void Function()? _onForegroundRequested;
+  Future<void>? _spawning;
+  Future<void>? _closing;
+  Future<void>? _workerExited;
   final Map<int, RawTdClient> _clients = {};
   final Map<int, _PendingRequest> _pending = {};
   int _nextExtra = 1;
 
   ReceivePort? _events;
   SendPort? _control;
-  Isolate? _worker;
   bool _receiving = false;
   bool _closed = false;
   int _generation = 0;
@@ -214,20 +256,32 @@ class RawTdRuntime {
   static Future<RawTdRuntime> start({
     String? libraryPath,
     int logVerbosityLevel = 1,
+    void Function()? onForegroundRequested,
   }) {
     final running = _instance;
+    if (running?._closing case final closing?) {
+      return closing.then(
+        (_) => start(
+          libraryPath: libraryPath,
+          logVerbosityLevel: logVerbosityLevel,
+          onForegroundRequested: onForegroundRequested,
+        ),
+      );
+    }
     if (running != null && !running._closed) {
       return Future.value(running);
     }
     return _starting ??= _startInternal(
       libraryPath: libraryPath,
       logVerbosityLevel: logVerbosityLevel,
+      onForegroundRequested: onForegroundRequested,
     ).whenComplete(() => _starting = null);
   }
 
   static Future<RawTdRuntime> _startInternal({
     String? libraryPath,
     required int logVerbosityLevel,
+    void Function()? onForegroundRequested,
   }) async {
     _TdJsonBindings.ensureLoaded(libraryPath);
     _TdJsonBindings.executeJson(
@@ -236,8 +290,8 @@ class RawTdRuntime {
         'new_verbosity_level': logVerbosityLevel,
       }),
     );
-    final runtime = RawTdRuntime._(libraryPath);
-    await runtime._spawnWorker();
+    final runtime = RawTdRuntime._(libraryPath, onForegroundRequested);
+    await runtime.ensureReceiving();
     _instance = runtime;
     return runtime;
   }
@@ -245,26 +299,40 @@ class RawTdRuntime {
   Future<void> _spawnWorker() async {
     final gen = ++_generation;
     final events = ReceivePort('RawTDLibEvents');
-    final exits = ReceivePort('RawTDLibExits');
+    final exited = Completer<void>();
+    _workerExited = exited.future;
     final controlCompleter = Completer<SendPort>();
 
     _events?.close();
     _events = events;
 
-    exits.listen((_) {
-      exits.close();
-      if (gen == _generation && _receiving) {
-        _receiving = false;
-        const err = RawTdClientException('TDLib receive isolate stopped');
-        _failAllPending(err);
-        if (!_errors.isClosed) _errors.add(err);
-      }
-    });
-
     events.listen((msg) {
+      if (msg == null) {
+        events.close();
+        exited.complete();
+        if (!controlCompleter.isCompleted) {
+          controlCompleter.completeError(
+            const RawTdClientException('TDLib receive isolate failed to start'),
+          );
+        }
+        if (gen == _generation && _receiving) {
+          _receiving = false;
+          const err = RawTdClientException('TDLib receive isolate stopped');
+          _failAllPending(err);
+          if (!_errors.isClosed) _errors.add(err);
+        }
+        return;
+      }
       if (gen != _generation) return;
       if (msg is SendPort) {
+        _receiving = true;
         if (!controlCompleter.isCompleted) controlCompleter.complete(msg);
+      } else if (msg == 'busy') {
+        controlCompleter.completeError(
+          const RawTdClientException('TDLib receiver already active'),
+        );
+      } else if (msg == 'yield') {
+        _onForegroundRequested?.call();
       } else if (msg is List) {
         for (final item in msg) {
           if (item is Map<String, dynamic>) _routeEvent(item);
@@ -274,28 +342,43 @@ class RawTdRuntime {
       }
     });
 
-    _worker = await Isolate.spawn(
+    final spawn = Isolate.spawn(
       _tdReceiveWorkerMain,
-      _WorkerStartConfig(events: events.sendPort, libraryPath: _libraryPath),
+      _WorkerStartConfig(
+        events: events.sendPort,
+        libraryPath: _libraryPath,
+        owner: Isolate.current,
+        background: _onForegroundRequested != null,
+      ),
       debugName: 'RawTDLibReceive',
       errorsAreFatal: true,
-      onExit: exits.sendPort,
+      onExit: events.sendPort,
     );
 
-    _control = await controlCompleter.future;
-    _receiving = true;
+    try {
+      // Listen to both immediately. A contender can be rejected before the
+      // spawn future completes.
+      await Future.wait<void>([
+        spawn.then<void>((_) {}),
+        controlCompleter.future.then<void>((port) => _control = port),
+      ], eagerError: true);
+    } catch (_) {
+      events.close();
+      rethrow;
+    }
   }
 
-  Future<void> ensureReceiving() async {
-    if (_closed || _receiving) return;
-    await _spawnWorker();
+  Future<void> ensureReceiving() {
+    if (_closed || _receiving || _closing != null) return Future.value();
+    return _spawning ??= _spawnWorker().whenComplete(() => _spawning = null);
   }
 
   RawTdClient createClient() {
-    if (_closed) {
+    if (_closed || _closing != null || !_receiving) {
       throw const RawTdClientException('RawTdRuntime is closed');
     }
     final clientId = _TdJsonBindings.createClientId();
+    _control!.send(clientId);
     final client = RawTdClient._(this, clientId);
     _clients[clientId] = client;
     // Trigger initial authorizationState update.
@@ -318,8 +401,9 @@ class RawTdRuntime {
 
     final extra = event['@extra'];
     if (extra is int) {
-      final pending = _pending.remove(extra);
-      if (pending != null) {
+      final pending = _pending[extra];
+      if (pending != null && event['@client_id'] == pending.clientId) {
+        _pending.remove(extra);
         pending.timer?.cancel();
         if (type == 'error') {
           final code = (event['code'] as num?)?.toInt() ?? 500;
@@ -351,25 +435,17 @@ class RawTdRuntime {
     }
   }
 
-  Future<void> close() async {
-    if (_closed) return;
+  Future<void> close() => _closing ??= _close();
+
+  Future<void> _close() async {
+    await _spawning;
     await Future.wait([for (final c in _clients.values.toList()) c.close()]);
     _closed = true;
     _failAllPending(const RawTdClientException('TDLib runtime closed'));
-    final worker = _worker;
-    _worker = null;
     _receiving = false;
     _generation++;
-    if (worker != null) {
-      final exited = ReceivePort();
-      worker.addOnExitListener(exited.sendPort);
-      _control?.send('stop');
-      await exited.first.timeout(
-        const Duration(seconds: 3),
-        onTimeout: () => worker.kill(priority: Isolate.immediate),
-      );
-      exited.close();
-    }
+    _control?.send('stop');
+    await _workerExited;
     _events?.close();
     _events = null;
     _control = null;

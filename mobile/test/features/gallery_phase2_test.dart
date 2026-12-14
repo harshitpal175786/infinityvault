@@ -9,6 +9,7 @@ import 'package:infinityvault/core/database/repositories/media_repository.dart';
 import 'package:infinityvault/core/security/secure_vault.dart';
 import 'package:infinityvault/core/storage/storage_paths.dart';
 import 'package:infinityvault/core/storage/thumbnail_index.dart';
+import 'package:infinityvault/features/gallery/gallery_controller.dart';
 import 'package:infinityvault/features/gallery/gallery_interaction.dart';
 import 'package:infinityvault/shared/widgets/media_tile.dart';
 import 'package:material_ui/material_ui.dart';
@@ -41,6 +42,18 @@ void main() {
       expect(changes, 2);
     },
   );
+
+  test('the scrubber weights dates by item count across cursor pages', () {
+    final scale = TimelineScale([10, 90, 1]);
+    expect(scale.indexAt(0), 0);
+    expect(scale.indexAt(.09), 0);
+    expect(scale.indexAt(.10), 1);
+    expect(scale.indexAt(.99), 1);
+    expect(scale.indexAt(1), 2);
+    expect(scale.loadedShare(0, 11), .1);
+    expect(scale.loadedShare(1, 46), .5);
+    expect(scale.loadedShare(2, 1), 1);
+  });
 
   test('reversing a drag preserves the previous selection', () {
     const ids = ['a', 'b', 'c', 'd'];
@@ -150,6 +163,83 @@ void main() {
   );
 
   testWidgets(
+    'the handle follows small scrolls and retains the grab point on reversal',
+    (tester) async {
+      await gallery(tester);
+      final handle = find.byKey(const Key('timeline_scrubber_handle'));
+      final track = find.byKey(const Key('timeline_scrubber_track'));
+      double y() => tester.getTopLeft(handle).dy;
+      final initial = y();
+      final scroll = tester
+          .widget<CustomScrollView>(find.byType(CustomScrollView))
+          .controller!;
+      final travel =
+          tester.getSize(track).height - tester.getSize(handle).height;
+      scroll.jumpTo(scroll.position.maxScrollExtent * .005);
+      await tester.pump();
+      expect(y(), closeTo(initial + travel * .005, .1));
+      final start = y();
+      final original = offset(tester);
+      final drag = await tester.startGesture(
+        tester.getTopLeft(handle) + const Offset(10, 7),
+      );
+      await drag.moveBy(const Offset(0, 75));
+      await tester.pump();
+      expect(y(), closeTo(start + 75, .1));
+      await drag.moveBy(const Offset(0, 2));
+      await drag.moveBy(const Offset(0, -5));
+      await tester.pump();
+      expect(y(), closeTo(start + 72, .1));
+      await drag.cancel();
+      await tester.pumpAndSettle();
+      expect(y(), closeTo(start, .1));
+      expect(offset(tester), closeTo(original, .1));
+      expect(find.byKey(const Key('timeline_scrubber_pill')), findsNothing);
+      expect(find.textContaining('Back to latest'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
+    'dragging outside the loaded page updates the date without rebuilding the grid',
+    (tester) async {
+      final size = GalleryController.pageSize;
+      GalleryController.pageSize = 24;
+      addTearDown(() => GalleryController.pageSize = size);
+      await gallery(tester);
+      final track = find.byKey(const Key('timeline_scrubber_track'));
+      final grid = find.byType(CustomScrollView);
+      final initialGrid = tester.widget<CustomScrollView>(grid);
+      final handle = find.byKey(const Key('timeline_scrubber_handle'));
+      final start = tester.getCenter(handle);
+      final drag = await tester.startGesture(start);
+      final travel =
+          tester.getSize(track).height - tester.getSize(handle).height;
+      for (final fraction in [.55, .75, .9, .65]) {
+        await drag.moveTo(start + Offset(0, fraction * travel));
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(tester.widget<CustomScrollView>(grid), same(initialGrid));
+        expect(offset(tester), 0);
+        expect(
+          tester.getCenter(handle).dy,
+          closeTo(start.dy + fraction * travel, .1),
+        );
+        expect(find.text('Mar 2024'), findsOneWidget);
+      }
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(find.textContaining('From Mar 2024'), findsOneWidget);
+      expect(
+        tester.widget<MediaTile>(find.byType(MediaTile).first).item.captureTime,
+        startsWith('2024-03'),
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
     'month jump, viewer return, and back to latest retain the intended section',
     (tester) async {
       await gallery(tester);
@@ -160,9 +250,12 @@ void main() {
       await gesture.moveTo(tester.getBottomLeft(track) + const Offset(12, -15));
       await tester.pump();
       expect(find.text('Mar 2024'), findsOneWidget);
+      final handle = find.byKey(const Key('timeline_scrubber_handle'));
+      final released = tester.getCenter(handle).dy;
       await gesture.up();
       await tester.pumpAndSettle();
       expect(find.textContaining('From Mar 2024'), findsOneWidget);
+      expect(tester.getCenter(handle).dy, closeTo(released, .1));
       expect(offset(tester), 0);
       final grid = find.byType(CustomScrollView);
       await tester.drag(grid, const Offset(0, -310));
@@ -178,6 +271,7 @@ void main() {
       await tester.tap(find.textContaining('Back to latest'));
       await tester.pumpAndSettle();
       expect(find.textContaining('From Mar'), findsNothing);
+      expect(tester.getTopLeft(handle).dy, tester.getTopLeft(track).dy);
       expect(offset(tester), 0);
       expect(
         tester.widget<MediaTile>(find.byType(MediaTile).first).item.captureTime,

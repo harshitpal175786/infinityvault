@@ -32,6 +32,14 @@ void infinityVaultWorkmanagerDispatcher() {
     AppDatabase? db;
     TelegramUploadWorker? worker;
     DeviceBackupService? deviceBackup;
+    var yieldToApp = false;
+    final gateway = TdlibTelegramGateway(
+      logger,
+      onForegroundRequested: () {
+        yieldToApp = true;
+        deviceBackup?.cancelSync();
+      },
+    );
     try {
       final paths = await StoragePaths.initialize();
       db = AppDatabase.openAt(paths.databaseFile);
@@ -40,7 +48,6 @@ void infinityVaultWorkmanagerDispatcher() {
       final mediaRepo = MediaRepository(db);
       final uploadRepo = UploadRepository(db);
       final thumbs = ThumbnailService(db, paths, logger);
-      final gateway = TdlibTelegramGateway(logger);
       final vault = SecureVault(FlutterSecureKeyStore());
 
       final creds = await vault.getTelegramApiCredentials();
@@ -54,6 +61,7 @@ void infinityVaultWorkmanagerDispatcher() {
         );
       }
 
+      if (yieldToApp) return true;
       final backupService = IntegrityAndBackupService(
         db,
         uploadRepo,
@@ -68,6 +76,7 @@ void infinityVaultWorkmanagerDispatcher() {
         paths,
         gateway,
         logger,
+        shouldYield: () => yieldToApp,
         onAutoBackupThresholdReached: () async {
           await backupService.backupMetadataToTelegram();
         },
@@ -95,6 +104,7 @@ void infinityVaultWorkmanagerDispatcher() {
       );
 
       final settings = await deviceBackup.loadSettings();
+      if (yieldToApp) return true;
       if (settings.enabled && settings.selectedAlbumIds.isNotEmpty) {
         await deviceBackup.syncSelectedFolders(maxNewItemsPerRun: 50);
       } else {
@@ -108,9 +118,16 @@ void infinityVaultWorkmanagerDispatcher() {
       logger.error('WorkManager', 'Background device backup failed', err, st);
       return false;
     } finally {
-      await deviceBackup?.dispose();
-      await worker?.dispose();
-      await db?.close();
+      try {
+        await deviceBackup?.dispose();
+        await worker?.dispose();
+      } finally {
+        try {
+          await gateway.close();
+        } finally {
+          await db?.close();
+        }
+      }
     }
   });
 }

@@ -38,6 +38,7 @@ class TelegramUploadWorker {
     this._gateway,
     this._logger, {
     this.onAutoBackupThresholdReached,
+    this.shouldYield,
   });
 
   final AppDatabase _db;
@@ -47,6 +48,7 @@ class TelegramUploadWorker {
   final TelegramGateway _gateway;
   final AppLogger _logger;
   final Future<void> Function()? onAutoBackupThresholdReached;
+  final bool Function()? shouldYield;
 
   final StreamController<UploadWorkerProgress?> _progressController =
       StreamController<UploadWorkerProgress?>.broadcast();
@@ -102,6 +104,7 @@ class TelegramUploadWorker {
 
         var madeProgress = false;
         for (final job in pending) {
+          if (shouldYield?.call() ?? false) return uploadedCount;
           final item = await _mediaRepo.getMedia(job.mediaId);
           if (item == null || item.trashedAt != null) {
             await (_db.delete(
