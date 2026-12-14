@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../errors/app_exception.dart';
+import 'thumbnail_index.dart';
 
 /// Resolves persistent app data, support files, and disposable cache folders.
 ///
@@ -17,6 +18,7 @@ class StoragePaths {
     required this.temporaryDir,
   });
 
+  final thumbnailIndex = ThumbnailIndex();
   final Directory documentsDir;
   final Directory supportDir;
   final Directory temporaryDir;

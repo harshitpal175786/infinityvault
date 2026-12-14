@@ -84,6 +84,10 @@ void main() {
       // Wait briefly or run serial worker explicitly to assert outputs.
       await thumbnailService.processPendingJobs();
       final updated = await mediaRepo.getMedia(first.item.id);
+      expect(
+        paths.thumbnailIndex.lookup(first.item.id)?.path,
+        paths.thumbnailFile(first.item.id).path,
+      );
       expect(updated!.thumbState, 'ready');
       expect(paths.thumbnailFile(first.item.id).existsSync(), isTrue);
       expect(paths.microThumbnailFile(first.item.id).existsSync(), isTrue);
@@ -99,6 +103,7 @@ void main() {
 
       // Permanent delete removes DB record, upload, and thumbnails.
       expect(await mediaService.permanentlyDelete(first.item.id), isTrue);
+      expect(paths.thumbnailIndex.lookup(first.item.id), isNull);
       expect(await mediaRepo.getMedia(first.item.id), isNull);
       expect(paths.resolveLocal(first.item.localPath).existsSync(), isFalse);
       expect(paths.thumbnailFile(first.item.id).existsSync(), isFalse);

@@ -687,6 +687,9 @@ void main() {
     );
     final updatedItem = (await mediaRepo.getMedia(remoteItem.id))!;
 
+    // A queued tile left the viewport and its listener was disposed.
+    final stale = updatedItem.copyWith(id: 'offscreen');
+    mediaCache.requestThumbnail(stale, visibleOnly: true);
     final readyIds = <String>[];
     final sub = mediaCache.thumbnailReadyStream.listen(readyIds.add);
     final doneFuture = mediaCache.thumbnailReadyStream.firstWhere(
@@ -701,6 +704,36 @@ void main() {
     expect(gateway.thumbDownloadCallCount, 1);
     expect(paths.thumbnailFile(updatedItem.id).existsSync(), isTrue);
     expect(paths.microThumbnailFile(updatedItem.id).existsSync(), isTrue);
-    expect(readyIds, contains(updatedItem.id));
+    expect(readyIds, [updatedItem.id]);
+    expect(await paths.thumbnailFile(stale.id).exists(), isFalse);
+    // A cold in-memory index must find an offline disk hit without an RPC.
+    mediaCache.clearFailedCache();
+    gateway.stage = TelegramAuthStage.unconfigured;
+    final offline = mediaCache.thumbnailReadyStream.first;
+    mediaCache.requestThumbnail(updatedItem);
+    expect(await offline.timeout(const Duration(seconds: 3)), updatedItem.id);
+    expect(gateway.thumbDownloadCallCount, 1);
+    gateway.stage = TelegramAuthStage.ready;
+    expect(paths.thumbnailIndex.lookup(updatedItem.id), isNotNull);
+    await paths.thumbnailFile(updatedItem.id).delete();
+    mediaCache.clearFailedCache();
+    final original = gateway.savedMessages.remove(msgId)!;
+    mediaCache.requestThumbnail(updatedItem);
+    for (
+      var i = 0;
+      i < 100 && !mediaCache.hasFailedThumbnail(updatedItem.id);
+      i++
+    ) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(mediaCache.hasFailedThumbnail(updatedItem.id), isTrue);
+    gateway.savedMessages[msgId] = original;
+    mediaCache.clearFailedCache();
+    expect(await paths.microThumbnailFile(updatedItem.id).exists(), isTrue);
+    final recovered = mediaCache.thumbnailReadyStream.first;
+    mediaCache.requestThumbnail(updatedItem);
+    expect(await recovered.timeout(const Duration(seconds: 3)), updatedItem.id);
+    expect(gateway.thumbDownloadCallCount, 3);
+    expect(await paths.thumbnailFile(updatedItem.id).exists(), isTrue);
   });
 }

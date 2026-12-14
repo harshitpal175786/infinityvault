@@ -216,6 +216,7 @@ class MediaService {
         await file.delete();
       }
     }
+    _paths.thumbnailIndex.invalidate(mediaId);
     return true;
   }
 

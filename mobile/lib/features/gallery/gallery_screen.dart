@@ -1,3 +1,4 @@
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -15,6 +16,7 @@ import '../dashboard/profile_button.dart';
 import '../media_viewer/media_viewer_screen.dart';
 import '../tags/tag_picker_sheet.dart';
 import 'gallery_controller.dart';
+import 'gallery_interaction.dart';
 import 'timeline_grouping.dart';
 
 class GalleryScreen extends ConsumerStatefulWidget {
@@ -24,14 +26,15 @@ class GalleryScreen extends ConsumerStatefulWidget {
   ConsumerState<GalleryScreen> createState() => _GalleryScreenState();
 }
 
-class _GalleryScreenState extends ConsumerState<GalleryScreen> {
+class _GalleryScreenState extends ConsumerState<GalleryScreen>
+    with SingleTickerProviderStateMixin {
   final _scrollController = ScrollController();
   final Set<String> _selectedIds = {};
   final Map<int, Offset> _activePointers = {};
   int? _columnOverride;
   double? _pinchStartDistance;
   int _pinchStartColumns = 3;
-  double _scrollFraction = 0;
+  final _scrollFraction = ValueNotifier<double>(0);
   bool _isScrubbing = false;
   String? _scrubLabel;
   String? _scrubTargetYearMonth;
@@ -45,6 +48,8 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
 
   @override
   void dispose() {
+    _edgeTicker.dispose();
+    _scrollFraction.dispose();
     _scrollController
       ..removeListener(_onScroll)
       ..dispose();
@@ -54,7 +59,7 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
   void _onScroll() {
     if (!_scrollController.hasClients) return;
     final position = _scrollController.position;
-    if (position.pixels >= position.maxScrollExtent - 360) {
+    if (!_isScrubbing && position.pixels >= position.maxScrollExtent - 360) {
       ref.read(galleryControllerProvider.notifier).loadMore();
     }
     if (!_isScrubbing && position.maxScrollExtent > 0) {
@@ -62,8 +67,8 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
         0.0,
         1.0,
       );
-      if ((fraction - _scrollFraction).abs() >= 0.02) {
-        setState(() => _scrollFraction = fraction);
+      if ((fraction - _scrollFraction.value).abs() >= 0.02) {
+        _scrollFraction.value = fraction;
       }
     }
   }
@@ -83,17 +88,153 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
     return width >= 900 ? 6 : (width >= 600 ? 4 : 3);
   }
 
+  final _viewportKey = GlobalKey();
+  Object? _timelineSource;
+  List<TimelineSection> _sections = const [];
+  Map<String, int> _itemIndex = const {};
+  List<String> _ids = const [];
+  GalleryRange? _range;
+  Offset? _dragPoint;
+  late final Ticker _edgeTicker = createTicker(_scrollEdge);
+  Duration _lastTick = Duration.zero;
+  double _edgeSpeed = 0;
+  RenderBox? get _viewport =>
+      _viewportKey.currentContext?.findRenderObject() as RenderBox?;
+
+  void _beginRange(String id) {
+    if (_activePointers.length == 1) _range = GalleryRange(id, _selectedIds);
+    _toggleSelection(id);
+  }
+
+  void _endRange() {
+    _edgeTicker.stop();
+    _range = null;
+    _dragPoint = null;
+    _lastTick = Duration.zero;
+  }
+
+  void _extendRange(Offset global) {
+    final box = _viewport;
+    final range = _range;
+    if (box == null ||
+        range == null ||
+        !box.hasSize ||
+        box.size.width < 6 ||
+        box.size.height < 2) {
+      return;
+    }
+    _dragPoint = global;
+    final point = box.globalToLocal(global);
+    final height = box.size.height;
+    final edge = (height / 5).clamp(1.0, 64.0);
+    _edgeSpeed =
+        ((point.dy - height + edge).clamp(0.0, edge) -
+            (edge - point.dy).clamp(0.0, edge)) /
+        edge *
+        820;
+    if (_edgeSpeed == 0) {
+      _edgeTicker.stop();
+      _lastTick = Duration.zero;
+    } else if (!_edgeTicker.isActive) {
+      _edgeTicker.start();
+    }
+    final id = GalleryCell.at(
+      box,
+      Offset(
+        point.dx.clamp(3.0, box.size.width - 3),
+        point.dy.clamp(1.0, height - 1),
+      ),
+    );
+    if (id == null || id == range.end) return;
+    final selected = range.extend(_ids, id);
+    setState(
+      () => _selectedIds
+        ..clear()
+        ..addAll(selected),
+    );
+  }
+
+  void _scrollEdge(Duration elapsed) {
+    final point = _dragPoint;
+    if (!_scrollController.hasClients || point == null) {
+      _endRange();
+      return;
+    }
+    final seconds =
+        (elapsed - _lastTick).inMicroseconds.clamp(0, 40000) / 1000000;
+    _lastTick = elapsed;
+    final position = _scrollController.position;
+    final offset = (position.pixels + _edgeSpeed * seconds).clamp(
+      0.0,
+      position.maxScrollExtent,
+    );
+    if (offset != position.pixels) {
+      _scrollController.jumpTo(offset);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _dragPoint == point) _extendRange(point);
+      });
+    }
+  }
+
+  void _changeDensity(int columns, int previous, {Offset? focus}) {
+    if (columns == previous) return;
+    final box = _viewport;
+    double delta = 0;
+    if (box != null && box.hasSize && _scrollController.hasClients) {
+      // Ignore a sliver of the previous row when its center is offscreen.
+      final point = focus == null
+          ? Offset(8, (box.size.width - 2) / previous / 2)
+          : box.globalToLocal(focus);
+      String? id = GalleryCell.at(box, point);
+      for (double y = 1; id == null && y < box.size.height; y += 12) {
+        id = GalleryCell.at(box, Offset(8, y));
+      }
+      if (id != null) {
+        delta = GalleryCell.densityDelta(
+          _sections,
+          id,
+          box.size.width,
+          previous,
+          columns,
+        );
+      }
+    }
+    setState(() => _columnOverride = columns);
+    if (delta == 0) return;
+    final target = _scrollController.offset + delta;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted &&
+          _scrollController.hasClients &&
+          _columnOverride == columns) {
+        _scrollController.jumpTo(
+          target.clamp(0.0, _scrollController.position.maxScrollExtent),
+        );
+      }
+    });
+  }
+
+  Future<void> _refresh() async {
+    final cache = ref.read(telegramMediaCacheProvider).value;
+    if (cache != null) {
+      cache.clearFailedCache();
+    } else {
+      ref.read(storagePathsProvider).value?.thumbnailIndex.clear();
+    }
+    await ref.read(galleryControllerProvider.notifier).refresh();
+  }
+
   void _cycleGridDensity(double width) {
     final choices = _columnChoicesForWidth(width);
     final current = _effectiveCrossAxisCount(width);
     final idx = choices.indexOf(current);
     final next = choices[(idx + 1) % choices.length];
-    setState(() => _columnOverride = next);
+    _changeDensity(next, current);
   }
 
   void _handlePointerDown(PointerDownEvent event, double width) {
     _activePointers[event.pointer] = event.position;
     if (_activePointers.length == 2) {
+      _endRange();
       final pts = _activePointers.values.toList(growable: false);
       _pinchStartDistance = (pts[0] - pts[1]).distance;
       _pinchStartColumns = _effectiveCrossAxisCount(width);
@@ -103,6 +244,10 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
   void _handlePointerMove(PointerMoveEvent event, double width) {
     if (!_activePointers.containsKey(event.pointer)) return;
     _activePointers[event.pointer] = event.position;
+    if (_range != null) {
+      _extendRange(event.position);
+      return;
+    }
     if (_activePointers.length != 2 ||
         _pinchStartDistance == null ||
         _pinchStartDistance! <= 10) {
@@ -118,12 +263,15 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
       target = _pinchStartColumns + 1;
     }
     final clamped = target.clamp(choices.first, choices.last);
-    if (clamped != _columnOverride) {
-      setState(() => _columnOverride = clamped);
-    }
+    _changeDensity(
+      clamped,
+      _effectiveCrossAxisCount(width),
+      focus: (pts[0] + pts[1]) / 2,
+    );
   }
 
   void _handlePointerEnd(PointerEvent event) {
+    _endRange();
     _activePointers.remove(event.pointer);
     if (_activePointers.length < 2) {
       _pinchStartDistance = null;
@@ -182,6 +330,7 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
     List<TimelineDateBucket> buckets,
   ) {
     final clamped = fraction.clamp(0.0, 1.0);
+    _isScrubbing = true;
     if (_scrollController.hasClients) {
       final maxExtent = _scrollController.position.maxScrollExtent;
       if (maxExtent > 0) {
@@ -193,30 +342,28 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
         ? _formatYearMonth(bucket.yearMonth)
         : _sectionLabelForFraction(sections, clamped);
     setState(() {
-      _isScrubbing = true;
-      _scrollFraction = clamped;
+      _scrollFraction.value = clamped;
       _scrubLabel = label;
       _scrubTargetYearMonth = bucket?.yearMonth;
     });
   }
 
   Future<void> _finishScrub(GalleryState gallery) async {
+    if (!_isScrubbing) return;
     final targetYm = _scrubTargetYearMonth;
+    _scrubTargetYearMonth = null;
     if (mounted) {
       setState(() => _isScrubbing = false);
     }
     if (targetYm == null || gallery.dateBuckets.length <= 1) return;
-    final alreadyLoaded = gallery.items.any(
-      (item) =>
-          item.captureTime.length >= 7 &&
-          item.captureTime.substring(0, 7) == targetYm,
-    );
-    if (!alreadyLoaded) {
-      await ref.read(galleryControllerProvider.notifier).jumpToMonth(targetYm);
-      if (_scrollController.hasClients) {
-        _scrollController.jumpTo(0);
-      }
-    }
+    await ref.read(galleryControllerProvider.notifier).jumpToMonth(targetYm);
+    _returnToTop();
+  }
+
+  void _returnToTop() {
+    if (!mounted) return;
+    if (_scrollController.hasClients) _scrollController.jumpTo(0);
+    _scrollFraction.value = 0;
   }
 
   void _toggleSelection(String id) {
@@ -386,7 +533,13 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
     final backupProgress = ref.watch(deviceBackupProgressProvider).value;
     final galleryAsync = ref.watch(galleryControllerProvider);
     final gallery = galleryAsync.value ?? const GalleryState();
-    final sections = TimelineGrouping.groupByCaptureDate(gallery.items);
+    if (!identical(gallery.items, _timelineSource)) {
+      _timelineSource = gallery.items;
+      _sections = TimelineGrouping.groupByCaptureDate(gallery.items);
+      _ids = [for (final item in gallery.items) item.id];
+      _itemIndex = {for (var i = 0; i < _ids.length; i++) _ids[i]: i};
+    }
+    final sections = _sections;
     final width = MediaQuery.sizeOf(context).width;
     final crossAxisCount = _effectiveCrossAxisCount(width);
     final selecting = _selectedIds.isNotEmpty;
@@ -716,10 +869,6 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
                   );
                 }
 
-                final itemIndexById = <String, int>{
-                  for (var i = 0; i < gallery.items.length; i++)
-                    gallery.items[i].id: i,
-                };
                 final showScrubber =
                     gallery.dateBuckets.length > 1 ||
                     sections.length > 1 ||
@@ -727,14 +876,13 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
                 return Stack(
                   children: [
                     Listener(
+                      key: _viewportKey,
                       onPointerDown: (e) => _handlePointerDown(e, width),
                       onPointerMove: (e) => _handlePointerMove(e, width),
                       onPointerUp: _handlePointerEnd,
                       onPointerCancel: _handlePointerEnd,
                       child: RefreshIndicator(
-                        onRefresh: () => ref
-                            .read(galleryControllerProvider.notifier)
-                            .refresh(),
+                        onRefresh: _refresh,
                         child: CustomScrollView(
                           controller: _scrollController,
                           scrollCacheExtent: const ScrollCacheExtent.pixels(
@@ -763,11 +911,15 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
                                       label: Text(
                                         'From ${_formatYearMonth(gallery.activeJumpYearMonth!)} · Back to latest',
                                       ),
-                                      onPressed: () => ref
-                                          .read(
-                                            galleryControllerProvider.notifier,
-                                          )
-                                          .clearJumpToMonth(),
+                                      onPressed: () async {
+                                        await ref
+                                            .read(
+                                              galleryControllerProvider
+                                                  .notifier,
+                                            )
+                                            .clearJumpToMonth();
+                                        _returnToTop();
+                                      },
                                     ),
                                   ),
                                 ),
@@ -939,34 +1091,38 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
                                     (context, index) {
                                       final item = section.items[index];
                                       final flatIndex =
-                                          itemIndexById[item.id] ?? 0;
+                                          _itemIndex[item.id] ?? 0;
                                       return RepaintBoundary(
-                                        child: MediaTile(
-                                          item: item,
-                                          selected: _selectedIds.contains(
-                                            item.id,
+                                        key: ValueKey(item.id),
+                                        child: MetaData(
+                                          metaData: GalleryCell(item.id),
+                                          child: MediaTile(
+                                            item: item,
+                                            selected: _selectedIds.contains(
+                                              item.id,
+                                            ),
+                                            onLongPress: () =>
+                                                _beginRange(item.id),
+                                            onTap: () {
+                                              if (selecting) {
+                                                _toggleSelection(item.id);
+                                                return;
+                                              }
+                                              Navigator.of(
+                                                context,
+                                                rootNavigator: true,
+                                              ).push(
+                                                MaterialPageRoute<void>(
+                                                  builder: (_) =>
+                                                      MediaViewerScreen(
+                                                        initialItems:
+                                                            gallery.items,
+                                                        initialIndex: flatIndex,
+                                                      ),
+                                                ),
+                                              );
+                                            },
                                           ),
-                                          onLongPress: () =>
-                                              _toggleSelection(item.id),
-                                          onTap: () {
-                                            if (selecting) {
-                                              _toggleSelection(item.id);
-                                              return;
-                                            }
-                                            Navigator.of(
-                                              context,
-                                              rootNavigator: true,
-                                            ).push(
-                                              MaterialPageRoute<void>(
-                                                builder: (_) =>
-                                                    MediaViewerScreen(
-                                                      initialItems:
-                                                          gallery.items,
-                                                      initialIndex: flatIndex,
-                                                    ),
-                                              ),
-                                            );
-                                          },
                                         ),
                                       );
                                     },
@@ -995,16 +1151,19 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
                     ),
                     if (showScrubber)
                       Positioned.fill(
-                        child: _TimelineScrubber(
-                          fraction: _scrollFraction,
-                          isScrubbing: _isScrubbing,
-                          activeLabel: _scrubLabel,
-                          onScrub: (f) => _scrubToFraction(
-                            f,
-                            sections,
-                            gallery.dateBuckets,
+                        child: ValueListenableBuilder<double>(
+                          valueListenable: _scrollFraction,
+                          builder: (_, fraction, _) => _TimelineScrubber(
+                            fraction: fraction,
+                            isScrubbing: _isScrubbing,
+                            activeLabel: _scrubLabel,
+                            onScrub: (f) => _scrubToFraction(
+                              f,
+                              sections,
+                              gallery.dateBuckets,
+                            ),
+                            onScrubEnd: () => _finishScrub(gallery),
                           ),
-                          onScrubEnd: () => _finishScrub(gallery),
                         ),
                       ),
                   ],
@@ -1073,6 +1232,7 @@ class _TimelineScrubber extends StatelessWidget {
                 ),
               ),
             Positioned(
+              key: const ValueKey('timeline_track_position'),
               right: 2,
               top: 16,
               bottom: 16,

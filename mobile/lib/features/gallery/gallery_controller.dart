@@ -89,11 +89,10 @@ class GalleryController extends AsyncNotifier<GalleryState> {
       if (previous?.hasValue == true && next.hasValue) unawaited(refresh());
     });
     _dbWatchSub?.cancel();
-    _dbWatchSub = db
-        .select(db.mediaItems)
-        .watch()
-        .skip(1)
-        .listen((_) => unawaited(refresh()));
+    // Drift invalidates on table writes. Only read one row for the signal.
+    _dbWatchSub = (db.select(
+      db.mediaItems,
+    )..limit(1)).watch().skip(1).listen((_) => unawaited(refresh()));
     ref.onDispose(() {
       _dbWatchSub?.cancel();
       _dbWatchSub = null;
@@ -255,6 +254,12 @@ class GalleryController extends AsyncNotifier<GalleryState> {
       final service = await ref.read(lockedFolderServiceProvider.future);
       final locked = await service.loadLockedIds();
       final latest = state.value ?? current;
+      if (latest.activeJumpYearMonth != current.activeJumpYearMonth ||
+          latest.quickFilter != current.quickFilter ||
+          latest.sortOrder != current.sortOrder ||
+          latest.nextCursor != current.nextCursor) {
+        return;
+      }
       final existingIds = latest.items.map((e) => e.id).toSet();
       final appended = [
         ...latest.items,

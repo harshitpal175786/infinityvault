@@ -195,6 +195,7 @@ class ThumbnailService {
     if (!ok) {
       throw const FormatException('Unable to generate thumbnail from source');
     }
+    _paths.thumbnailIndex.publish(mediaId, thumbOut);
   }
 
   static img.Image _resizeMaxEdge(img.Image source, int maxEdge) {

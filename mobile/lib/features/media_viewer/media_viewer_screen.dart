@@ -543,6 +543,17 @@ class _ZoomablePhotoPage extends ConsumerStatefulWidget {
 class _ZoomablePhotoPageState extends ConsumerState<_ZoomablePhotoPage> {
   final _transformController = TransformationController();
   TapDownDetails? _doubleTapDetails;
+  File? _displayedOriginal;
+
+  void _releaseOriginal() {
+    final original = _displayedOriginal;
+    _displayedOriginal = null;
+    if (original == null) return;
+    final key = FileImage(original);
+    final cache = PaintingBinding.instance.imageCache;
+    if (!cache.statusForKey(key).live) cache.evict(key, includeLive: false);
+  }
+
   File? _remoteCachedFile;
   bool _downloadingRemote = false;
   double? _downloadProgress;
@@ -558,6 +569,7 @@ class _ZoomablePhotoPageState extends ConsumerState<_ZoomablePhotoPage> {
   void didUpdateWidget(covariant _ZoomablePhotoPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.item.id != widget.item.id) {
+      _releaseOriginal();
       _remoteCachedFile = null;
       _downloadingRemote = false;
       _downloadProgress = null;
@@ -574,6 +586,7 @@ class _ZoomablePhotoPageState extends ConsumerState<_ZoomablePhotoPage> {
 
   Future<void> _maybeDownloadRemote() async {
     final paths = widget.paths;
+    final requestedId = widget.item.id;
     if (paths == null || widget.item.telegramMessageId == null) return;
     final original = paths.resolveLocal(widget.item.localPath);
     if (original.existsSync()) return;
@@ -589,14 +602,15 @@ class _ZoomablePhotoPageState extends ConsumerState<_ZoomablePhotoPage> {
     });
     try {
       final cache = await ref.read(telegramMediaCacheProvider.future);
+      if (!mounted || requestedId != widget.item.id) return;
       final downloaded = await cache.ensureLocalOriginal(
         widget.item,
         onProgress: (sent, total) {
-          if (!mounted || total <= 0) return;
+          if (!mounted || requestedId != widget.item.id || total <= 0) return;
           setState(() => _downloadProgress = (sent / total).clamp(0.0, 1.0));
         },
       );
-      if (mounted) {
+      if (mounted && requestedId == widget.item.id) {
         setState(() {
           _remoteCachedFile = downloaded;
           _downloadingRemote = false;
@@ -604,7 +618,7 @@ class _ZoomablePhotoPageState extends ConsumerState<_ZoomablePhotoPage> {
         });
       }
     } catch (_) {
-      if (mounted) {
+      if (mounted && requestedId == widget.item.id) {
         setState(() {
           _downloadingRemote = false;
           _downloadProgress = null;
@@ -615,6 +629,7 @@ class _ZoomablePhotoPageState extends ConsumerState<_ZoomablePhotoPage> {
 
   @override
   void dispose() {
+    _releaseOriginal();
     _transformController.dispose();
     super.dispose();
   }
@@ -665,6 +680,7 @@ class _ZoomablePhotoPageState extends ConsumerState<_ZoomablePhotoPage> {
       }
     }
 
+    if (isFullRes) _displayedOriginal = displayFile;
     return GestureDetector(
       onTap: widget.onTap,
       onDoubleTapDown: (details) => _doubleTapDetails = details,

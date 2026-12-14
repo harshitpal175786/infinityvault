@@ -7,6 +7,21 @@
 
 ---
 
+## UX 2 · Gallery, selection and memory · 2026-12-14
+
+**Implemented and tested.** Gallery tiles use a 2,048-entry asynchronous thumbnail index with per-item notifications. Pull down to retry failed previews. Offline thumbnails stay on disk. Image decoding follows tile size, the decoded image cache is capped at 64 MiB and 300 entries, and unused originals are evicted when viewer pages close. Hold and drag to select or deselect a range, including across dates. Drag near an edge to scroll.
+
+- Strict analysis and 56 local tests passed. Tests cover drag reversal, edge scrolling, date jumps and return, density anchoring, reverse flings, index invalidation, duplicate requests, offline disk hits, recovery after failed previews and thumbnail deletion.
+- Android profile comparison used RMX1921 and a separate verified QA application ID. Each cold launch used the same 10,000-row in-memory fixture with 12 synthetic JPEGs and 300 thumbnails. Each sample includes startup and three pairs of opposing scrolls. The count marks frames with build or raster time above 16.67 ms. PSS was sampled after the scrolls.
+
+| Profile sample | Frames over threshold | Process PSS |
+|---|---|---|
+| Before UX 2 | 19 / 848 (2.24%) | 245.4 MiB |
+| Cache and gallery trial | 4 / 848 (0.47%) | 223.0 MiB |
+| Tuned gallery | 3 / 862 (0.35%) | 206.6 MiB |
+
+These single samples are directional. The tuned sample preceded the final scrubber gesture fix, which passed the widget suite. The regular installation timestamp stayed unchanged. No live Telegram transfers, regular-app installs or automatic integration-test cleanup ran during this phase. The synthetic QA app remains separate on the phone.
+
 ## UX 1 · Navigation and visual foundation · 2026-12-14
 
 **Device incident.** The original app was present before QA and absent before the final APK install. Android recorded a fresh installation with empty media and session directories. The QA application ID differed but the namespace still identified the original app. Flutter can cache that namespace for cleanup before a first build and uninstalls by default. This is the likely cause. The previous private library and account state have not been recovered. No live Telegram restore was performed. See [device QA isolation](TESTING_STRATEGY.md) before running more tests.

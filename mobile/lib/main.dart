@@ -41,6 +41,9 @@ void main() {
   runZonedGuarded(
     () {
       WidgetsFlutterBinding.ensureInitialized();
+      PaintingBinding.instance.imageCache
+        ..maximumSizeBytes = 64 * 1024 * 1024
+        ..maximumSize = 300;
       runApp(ProviderScope(child: const InfinityVaultApp()));
     },
     (error, stackTrace) {

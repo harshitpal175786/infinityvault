@@ -31,7 +31,7 @@ class TelegramMediaCache {
   final Map<String, Future<File>> _inFlightDownloads = {};
   final Set<String> _queuedOrActiveThumbs = {};
   final Set<String> _failedThumbIds = {};
-  final ListQueue<MediaItem> _pendingThumbQueue = ListQueue<MediaItem>();
+  final _pendingThumbQueue = ListQueue<({MediaItem item, bool visibleOnly})>();
   final StreamController<String> _thumbReadyController =
       StreamController<String>.broadcast();
 
@@ -61,24 +61,28 @@ class TelegramMediaCache {
 
   /// Schedules a remote thumbnail fetch for [item] prioritizing newly visible
   /// items at the front of the queue (LIFO) with up to 4 concurrent downloads.
-  void requestThumbnail(MediaItem item) {
+  void requestThumbnail(MediaItem item, {bool visibleOnly = false}) {
     if (item.telegramMessageId == null) return;
     if (_failedThumbIds.contains(item.id)) return;
-    final thumb = _paths.thumbnailFile(item.id);
-    if (thumb.existsSync()) return;
+    if (_paths.thumbnailIndex.lookup(item.id) != null) return;
     if (_queuedOrActiveThumbs.contains(item.id)) return;
 
     _queuedOrActiveThumbs.add(item.id);
     // Visible tiles pushed last get priority so fast scrolling loads what is
     // currently on screen first.
-    _pendingThumbQueue.addFirst(item);
+    _pendingThumbQueue.addFirst((item: item, visibleOnly: visibleOnly));
     _pumpThumbWorkers();
   }
 
   void _pumpThumbWorkers() {
     while (_activeThumbWorkers < maxConcurrentThumbDownloads &&
         _pendingThumbQueue.isNotEmpty) {
-      final item = _pendingThumbQueue.removeFirst();
+      final request = _pendingThumbQueue.removeFirst();
+      final item = request.item;
+      if (request.visibleOnly && !_paths.thumbnailIndex.isObserved(item.id)) {
+        _queuedOrActiveThumbs.remove(item.id);
+        continue;
+      }
       _activeThumbWorkers += 1;
       unawaited(_fetchThumbnailForItem(item));
     }
@@ -90,14 +94,20 @@ class TelegramMediaCache {
       if (msgId == null) return;
 
       final thumbOut = _paths.thumbnailFile(item.id);
-      if (thumbOut.existsSync()) {
+      if (await thumbOut.exists()) {
         _emitThumbReady(item.id);
         return;
       }
 
       // If local or cached original already exists, build thumbnail locally
       // without touching Telegram network.
-      final existingLocal = findCachedOriginal(item);
+      final local = _paths.resolveLocal(item.localPath);
+      final cached = _cacheFileFor(item);
+      final existingLocal = await local.exists()
+          ? local
+          : await cached.exists()
+          ? cached
+          : null;
       if (existingLocal != null && thumbnailService != null) {
         final ok = await thumbnailService!.generateFromFile(
           source: existingLocal,
@@ -124,18 +134,19 @@ class TelegramMediaCache {
         fallbackOriginalFile: _cacheFileFor(item),
       );
 
-      if (result.wroteMicro) {
-        _emitThumbReady(item.id);
+      if (result.wroteMicro && result.thumbFile == null) {
+        _failedThumbIds.add(item.id);
+        _emitThumbReady(item.id, microOnly: true);
       }
 
-      if (result.thumbFile != null && result.thumbFile!.existsSync()) {
+      if (result.thumbFile != null && await result.thumbFile!.exists()) {
         _emitThumbReady(item.id);
         return;
       }
 
       final fallback = result.sourceOriginalFile;
       if (fallback != null &&
-          fallback.existsSync() &&
+          await fallback.exists() &&
           thumbnailService != null) {
         final ok = await thumbnailService!.generateFromFile(
           source: fallback,
@@ -162,11 +173,20 @@ class TelegramMediaCache {
     }
   }
 
+  bool hasFailedThumbnail(String id) => _failedThumbIds.contains(id);
+
   void clearFailedCache() {
     _failedThumbIds.clear();
+    _paths.thumbnailIndex.clear();
   }
 
-  void _emitThumbReady(String mediaId) {
+  void _emitThumbReady(String mediaId, {bool microOnly = false}) {
+    if (microOnly) {
+      _paths.thumbnailIndex.invalidate(mediaId);
+    } else {
+      _failedThumbIds.remove(mediaId);
+      _paths.thumbnailIndex.publish(mediaId, _paths.thumbnailFile(mediaId));
+    }
     if (!_thumbReadyController.isClosed) {
       _thumbReadyController.add(mediaId);
     }
@@ -271,6 +291,7 @@ class TelegramMediaCache {
   }
 
   Future<void> dispose() async {
+    _pendingThumbQueue.clear();
     await _thumbReadyController.close();
   }
 }
