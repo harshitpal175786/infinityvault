@@ -389,6 +389,8 @@ void main() {
                 .crossAxisCount;
         expect(initialCount, 3);
 
+        await tester.tap(find.byTooltip('View options'));
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('gallery_grid_density_button')));
         await tester.pumpAndSettle();
         final secondCount =

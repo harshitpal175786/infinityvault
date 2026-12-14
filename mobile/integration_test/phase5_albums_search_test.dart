@@ -67,17 +67,33 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Albums'));
+    await tester.tap(find.text('Collections'));
     await tester.pumpAndSettle();
     expect(find.text('Japan'), findsOneWidget);
 
     await tester.tap(find.text('Photos'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byIcon(Icons.search));
+    await tester.tap(find.text('Search'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'temple');
     await tester.tap(find.byIcon(Icons.search));
     await tester.pumpAndSettle();
+    expect(find.byType(MediaTile), findsOneWidget);
+
+    await tester.tap(find.text('Collections'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Favorites'));
+    await tester.pumpAndSettle();
+    expect(find.text('No Favorites'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Japan'), findsOneWidget);
+    await tester.tap(find.text('Search'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      'temple',
+    );
     expect(find.byType(MediaTile), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());

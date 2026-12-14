@@ -11,9 +11,20 @@ After implementing any feature or completing a phase:
 2. `flutter analyze --fatal-infos --fatal-warnings`
 3. `flutter test` (unit + Drift DB + widget tests)
 4. `flutter build apk --debug` (validates Android Gradle, Kotlin channels, NDK/ABI packaging, and ProGuard/manifest rules)
-5. `flutter test integration_test` on an Android emulator or connected physical device via `adb` (when available; if unavailable in environment, explicitly record the gap in `PROJECT_STATUS.md`).
+5. `python3 tool/android_qa.py --device <serial>` on an Android emulator or connected physical device via `adb` (when available; if unavailable in environment, explicitly record the gap in `PROJECT_STATUS.md`).
 
 ---
+
+### Device QA isolation
+
+Use a disposable emulator first. For physical devices, run the wrapper from `mobile/`. Direct Flutter integration commands can replace the normal installation or uninstall it during cleanup. A different application ID alone leaves the source namespace available for cleanup when there is no cached APK.
+
+```sh
+python3 tool/android_qa.py --check
+python3 tool/android_qa.py --device <serial> phase3_gallery_test.dart
+```
+
+The wrapper prepares a fresh project, sets both Android identifiers to `dev.infinityvault.infinityvault.uxqa`, preserves the Kotlin entry point and passes `--no-uninstall`. Omit the filename to run all suites. The QA package remains installed. Keep personal accounts and real media out of it. Verify the regular package and its first-install timestamp before and after any test on hardware.
 
 ## 2. Test Layers & Tooling
 

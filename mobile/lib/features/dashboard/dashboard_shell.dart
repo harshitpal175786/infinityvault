@@ -7,30 +7,21 @@ class DashboardShell extends StatelessWidget {
   final StatefulNavigationShell navigationShell;
 
   static const _destinations = [
+    (icon: Icons.photo_outlined, selectedIcon: Icons.photo, label: 'Photos'),
     (
-      icon: Icons.photo_library_outlined,
-      selectedIcon: Icons.photo_library,
-      label: 'Photos',
+      icon: Icons.collections_outlined,
+      selectedIcon: Icons.collections,
+      label: 'Collections',
     ),
     (
-      icon: Icons.collections_bookmark_outlined,
-      selectedIcon: Icons.collections_bookmark,
-      label: 'Albums',
-    ),
-    (
-      icon: Icons.explore_outlined,
-      selectedIcon: Icons.explore,
-      label: 'Explore',
-    ),
-    (icon: Icons.face_outlined, selectedIcon: Icons.face, label: 'People'),
-    (
-      icon: Icons.settings_outlined,
-      selectedIcon: Icons.settings,
-      label: 'Settings',
+      icon: Icons.search_rounded,
+      selectedIcon: Icons.search_rounded,
+      label: 'Search',
     ),
   ];
 
   void _onSelect(int index) {
+    FocusManager.instance.primaryFocus?.unfocus();
     navigationShell.goBranch(
       index,
       initialLocation: index == navigationShell.currentIndex,

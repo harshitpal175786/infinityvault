@@ -236,7 +236,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Open Trash view and restore it.
-      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.tap(find.text('Collections'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Trash'));
       await tester.pumpAndSettle();
@@ -283,7 +283,7 @@ void main() {
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byIcon(Icons.more_vert));
+    await tester.tap(find.text('Collections'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Trash'));
     await tester.pumpAndSettle();

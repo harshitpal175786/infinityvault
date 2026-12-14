@@ -1,11 +1,32 @@
 # InfinityVault — Flutter Android Migration Status
 
+> See the [mobile UX roadmap](MOBILE_UX_ROADMAP.md) for the current implementation order and acceptance tests. The phase numbers below refer to the original migration.
+
 > Living tracker for all phases (Sections 6, 7, 8).
 > Status values: `NOT STARTED` | `IN PROGRESS` | `IMPLEMENTED` | `TESTING` | `PASSED` | `BLOCKED`
 
 ---
 
-## Phase Overview
+## UX 1 · Navigation and visual foundation · 2026-12-14
+
+**Device incident.** The original app was present before QA and absent before the final APK install. Android recorded a fresh installation with empty media and session directories. The QA application ID differed but the namespace still identified the original app. Flutter can cache that namespace for cleanup before a first build and uninstalls by default. This is the likely cause. The previous private library and account state have not been recovered. No live Telegram restore was performed. See [device QA isolation](TESTING_STRATEGY.md) before running more tests.
+
+**Phase 1 navigation checks passed on RMX1921.** The phone navigation bar and tablet rail now offer Photos, Collections and Search. Tap + to import, the cloud for Telegram, the sliders for gallery filters, sort and grid density, or the profile avatar for settings and folder backup. Collections includes Favorites, Archive, Trash, Locked Folder and albums. Existing Explore and People links open Collections.
+
+- Local checks passed with strict analysis and 51 unit and widget tests. New coverage includes independent scroll positions, retained search text, newly locked photos, gallery pagination and a 320 × 568 display at 150% text size.
+- Five Android suites passed using a separate QA package with synthetic data. Four passed in the first run (foundation, viewer, albums/search and Telegram). The import test checked for tiles before the import result appeared. The rerun passed after waiting for the two-item confirmation, then checking both tiles and persistence after a database reopen.
+- Tests exercised native plugins and Telegram setup UI without signing into a live account. The import fixture uses a dummy MP4 that cannot generate a video thumbnail. Real video playback and end-to-end Telegram transfers remain separate checks.
+- Inspected all three tabs in dark mode on the phone. The widget suite also covers switching themes, tablet navigation and a narrow phone layout.
+- Scroll sample on RMX1921 in profile mode uses 10,000 synthetic local rows referencing 12 small JPEGs, with 300 prepared thumbnails. Launch the fixture and perform three up/down swipe pairs. Count frames where either build or raster time exceeds 16.67 ms, including startup. Sample process PSS after scrolling. Counts are diagnostic and include more than the flings alone.
+
+| Profile build | Frames over threshold / observed | Post-scroll PSS |
+|---|---|---|
+| Before UX 1 | 106 / 777 (13.6%) | 254 MiB |
+| After UX 1 | 14 / 597 (2.3%) | 248 MiB |
+
+One run per build cannot establish a sustained improvement. This sample does not measure live Telegram latency, high-resolution decoding or video buffering. Those require the later viewer and playback checks.
+
+## Original migration overview
 
 | Phase | Name | Status | Notes |
 |---|---|---|---|

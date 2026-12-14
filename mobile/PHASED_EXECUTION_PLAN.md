@@ -1,5 +1,7 @@
 # InfinityVault Mobile — Phased Implementation & Parity Plan
 
+> See the [mobile UX roadmap](MOBILE_UX_ROADMAP.md) for the current implementation order and acceptance tests. The phase numbers below refer to the original migration.
+
 > Companion to `IMPLEMENTATION_ROADMAP.md` and `PROJECT_STATUS.md`.
 > Covers fixing "backup previous files", adopting Immich & Google Photos open-source/clean-room patterns, integrating the official InfinityVault logo, and completing Phases 7–10 with Android device verification.
 

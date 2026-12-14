@@ -85,6 +85,9 @@ class GalleryController extends AsyncNotifier<GalleryState> {
   @override
   Future<GalleryState> build() async {
     final db = await ref.watch(appDatabaseProvider.future);
+    ref.listen(lockedMediaIdsProvider, (previous, next) {
+      if (previous?.hasValue == true && next.hasValue) unawaited(refresh());
+    });
     _dbWatchSub?.cancel();
     _dbWatchSub = db
         .select(db.mediaItems)
@@ -249,11 +252,15 @@ class GalleryController extends AsyncNotifier<GalleryState> {
         cursor: current.nextCursor,
         limit: pageSize,
       );
+      final service = await ref.read(lockedFolderServiceProvider.future);
+      final locked = await service.loadLockedIds();
       final latest = state.value ?? current;
       final existingIds = latest.items.map((e) => e.id).toSet();
       final appended = [
         ...latest.items,
-        ...page.items.where((e) => !existingIds.contains(e.id)),
+        ...page.items.where(
+          (e) => !existingIds.contains(e.id) && !locked.contains(e.id),
+        ),
       ];
       state = AsyncData(
         latest.copyWith(

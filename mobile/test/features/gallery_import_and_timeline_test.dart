@@ -260,7 +260,7 @@ void main() {
 
       expect(find.text('Your vault is empty'), findsOneWidget);
 
-      await tester.tap(find.text('Import'));
+      await tester.tap(find.byTooltip('Import'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Photo & Video Picker'));
       await tester.pumpAndSettle();
@@ -285,7 +285,11 @@ void main() {
       expect(find.text('Today'), findsOneWidget);
 
       // Filter to Videos only.
-      await tester.tap(find.text('Videos'));
+      await tester.tap(find.byTooltip('View options'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.widgetWithText(CheckedPopupMenuItem<String>, 'Videos'),
+      );
       await tester.pump();
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 100)),
@@ -294,11 +298,17 @@ void main() {
       expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
 
       // Back to All and toggle sort order to Oldest first.
-      await tester.tap(find.text('All'));
+      await tester.tap(find.byTooltip('View options'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.widgetWithText(CheckedPopupMenuItem<String>, 'All'),
+      );
       await tester.pump();
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 100)),
       );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('View options'));
       await tester.pumpAndSettle();
       await tester.tap(find.byIcon(Icons.arrow_downward_rounded));
       await tester.pump();
@@ -306,7 +316,11 @@ void main() {
         () => Future<void>.delayed(const Duration(milliseconds: 100)),
       );
       await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('View options'));
+      await tester.pumpAndSettle();
       expect(find.byIcon(Icons.arrow_upward_rounded), findsOneWidget);
+      await tester.tapAt(const Offset(5, 500));
+      await tester.pumpAndSettle();
 
       // Scroll to trigger keyset cursor pagination (pageSize=3, total=4 items).
       await tester.drag(find.byType(CustomScrollView), const Offset(0, -600));
@@ -333,7 +347,7 @@ void main() {
     await tester.pumpAndSettle();
 
     fakePicker.permissionStatus = MediaPermissionStatus.denied;
-    await tester.tap(find.text('Import'));
+    await tester.tap(find.byTooltip('Import'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Browse Device Files'));
     await tester.pumpAndSettle();
@@ -344,7 +358,7 @@ void main() {
     await tester.pumpAndSettle();
 
     fakePicker.permissionStatus = MediaPermissionStatus.permanentlyDenied;
-    await tester.tap(find.text('Import'));
+    await tester.tap(find.byTooltip('Import'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Browse Device Files'));
     await tester.pumpAndSettle();

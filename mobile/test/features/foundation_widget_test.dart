@@ -62,15 +62,17 @@ void main() {
       // Lands on Empty Gallery inside Dashboard (phone NavigationBar).
       expect(find.text('Your vault is empty'), findsOneWidget);
       expect(find.byType(NavigationBar), findsOneWidget);
-      expect(find.text('Albums'), findsOneWidget);
-      expect(find.text('Settings'), findsOneWidget);
+      expect(find.text('Collections'), findsOneWidget);
+      expect(find.text('Search'), findsOneWidget);
 
-      // Navigate to Albums tab.
-      await tester.tap(find.text('Albums'));
+      // Navigate to Collections.
+      await tester.tap(find.text('Collections'));
       await tester.pumpAndSettle();
       expect(find.text('No albums yet'), findsOneWidget);
 
-      // Navigate to Settings tab and toggle Dark theme.
+      // Open Settings from the profile sheet and toggle Dark theme.
+      await tester.tap(find.byTooltip('Profile and settings'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Settings'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Dark'));
@@ -93,6 +95,31 @@ void main() {
       await tester.pumpAndSettle();
     },
   );
+
+  testWidgets('small screen with large text keeps primary actions reachable', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await db.setSetting(AppDatabase.onboardingCompletedKey, 'true');
+    await tester.pumpWidget(buildTestApp());
+    await tester.pumpAndSettle();
+    expect(find.byType(NavigationDestination), findsNWidgets(3));
+    expect(find.byTooltip('Import'), findsOneWidget);
+    await tester.tap(find.text('Collections'));
+    await tester.pumpAndSettle();
+    expect(find.text('Locked Folder'), findsOneWidget);
+    await tester.tap(find.text('Search'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Show filters'));
+    await tester.pumpAndSettle();
+    expect(find.text('All types'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
 
   testWidgets('uses NavigationRail on tablet/wide layouts', (tester) async {
     tester.view.physicalSize = const Size(900, 700);

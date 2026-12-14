@@ -57,6 +57,7 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
   @override
   Widget build(BuildContext context) {
     final mediaRepoAsync = ref.watch(mediaRepositoryProvider);
+    final locked = ref.watch(lockedMediaIdsProvider).value;
     final selecting = _selectedIds.isNotEmpty;
     final width = MediaQuery.sizeOf(context).width;
     final crossAxisCount = width >= 900 ? 6 : (width >= 600 ? 4 : 3);
@@ -96,10 +97,12 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
             MediaFilter(view: MediaLibraryView.album, albumId: widget.albumId),
           ),
           builder: (context, snapshot) {
-            if (!snapshot.hasData) {
+            if (!snapshot.hasData || locked == null) {
               return const Center(child: CircularProgressIndicator());
             }
-            final items = snapshot.data!;
+            final items = snapshot.data!
+                .where((item) => !locked.contains(item.id))
+                .toList();
             if (items.isEmpty) {
               return const EmptyStateView(
                 icon: Icons.collections_bookmark_outlined,

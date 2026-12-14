@@ -146,6 +146,7 @@ class _CollectionViewScreenState extends ConsumerState<CollectionViewScreen> {
   @override
   Widget build(BuildContext context) {
     final repoAsync = ref.watch(mediaRepositoryProvider);
+    final locked = ref.watch(lockedMediaIdsProvider).value;
     final selecting = _selectedIds.isNotEmpty;
     final width = MediaQuery.sizeOf(context).width;
     final crossAxisCount = width >= 900 ? 6 : (width >= 600 ? 4 : 3);
@@ -234,10 +235,12 @@ class _CollectionViewScreenState extends ConsumerState<CollectionViewScreen> {
         data: (repo) => StreamBuilder<List<MediaItem>>(
           stream: repo.watchMedia(MediaFilter(view: widget.view)),
           builder: (context, snapshot) {
-            if (!snapshot.hasData) {
+            if (!snapshot.hasData || locked == null) {
               return const Center(child: CircularProgressIndicator());
             }
-            final items = snapshot.data!;
+            final items = snapshot.data!
+                .where((item) => !locked.contains(item.id))
+                .toList();
             if (items.isEmpty) {
               return EmptyStateView(
                 icon: _emptyIcon,

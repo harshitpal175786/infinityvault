@@ -1,5 +1,7 @@
 # InfinityVault — Flutter Android Implementation Roadmap
 
+> See the [mobile UX roadmap](MOBILE_UX_ROADMAP.md) for the current implementation order and acceptance tests. The phase numbers below refer to the original migration.
+
 > Sequential 10-phase execution plan aligned with Section 6 of the migration specification.
 > Existing React (`frontend/`) and Python (`backend/`) stay completely untouched inside the repository.
 

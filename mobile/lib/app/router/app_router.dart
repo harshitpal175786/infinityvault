@@ -76,9 +76,9 @@ GoRouter createAppRouter({String initialLocation = '/splash'}) {
             const CollectionViewScreen(view: MediaLibraryView.trash),
       ),
       GoRoute(
-        path: '/search',
+        path: '/settings',
         parentNavigatorKey: rootNavigatorKey,
-        builder: (context, state) => const SearchScreen(),
+        builder: (context, state) => const SettingsScreen(),
       ),
       GoRoute(
         path: '/albums/:albumId',
@@ -88,6 +88,8 @@ GoRouter createAppRouter({String initialLocation = '/splash'}) {
           albumName: (state.extra as String?) ?? 'Album',
         ),
       ),
+      GoRoute(path: '/explore', redirect: (_, _) => '/albums'),
+      GoRoute(path: '/people', redirect: (_, _) => '/albums'),
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) {
           return DashboardShell(navigationShell: navigationShell);
@@ -112,35 +114,8 @@ GoRouter createAppRouter({String initialLocation = '/splash'}) {
           StatefulShellBranch(
             routes: [
               GoRoute(
-                path: '/explore',
-                builder: (context, state) => const SectionPlaceholderScreen(
-                  title: 'Explore',
-                  icon: Icons.explore_outlined,
-                  description: 'Memories, recently added, offline clustered map, places, tags, and duplicates.',
-                  targetPhase: 'Phase 8',
-                ),
-              ),
-            ],
-          ),
-          StatefulShellBranch(
-            routes: [
-              GoRoute(
-                path: '/people',
-                builder: (context, state) => const SectionPlaceholderScreen(
-                  title: 'People',
-                  icon: Icons.face_outlined,
-                  description:
-                      'Optional on-device face detection, naming, and merging.',
-                  targetPhase: 'Phase 8',
-                ),
-              ),
-            ],
-          ),
-          StatefulShellBranch(
-            routes: [
-              GoRoute(
-                path: '/settings',
-                builder: (context, state) => const SettingsScreen(),
+                path: '/search',
+                builder: (context, state) => const SearchScreen(),
               ),
             ],
           ),

@@ -11,6 +11,7 @@ import '../../shared/models/media_filter.dart';
 import '../../shared/widgets/empty_state_view.dart';
 import '../../shared/widgets/media_tile.dart';
 import '../albums/album_picker_sheet.dart';
+import '../dashboard/profile_button.dart';
 import '../media_viewer/media_viewer_screen.dart';
 import '../tags/tag_picker_sheet.dart';
 import 'gallery_controller.dart';
@@ -421,90 +422,102 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
               ],
             )
           : AppBar(
-              title: const Text('InfinityVault'),
-              actions: [
-                IconButton(
-                  tooltip: 'Search & filters',
-                  onPressed: () => context.push('/search'),
-                  icon: const Icon(Icons.search),
-                ),
-                IconButton(
-                  key: const Key('gallery_grid_density_button'),
-                  tooltip: 'Grid density ($crossAxisCount columns)',
-                  onPressed: () => _cycleGridDensity(width),
-                  icon: const Icon(Icons.grid_view_rounded),
-                ),
-                IconButton(
-                  tooltip: gallery.sortOrder == MediaSortOrder.newest
-                      ? 'Newest first (tap for oldest)'
-                      : 'Oldest first (tap for newest)',
-                  onPressed: () => ref
-                      .read(galleryControllerProvider.notifier)
-                      .toggleSortOrder(),
-                  icon: Icon(
-                    gallery.sortOrder == MediaSortOrder.newest
-                        ? Icons.arrow_downward_rounded
-                        : Icons.arrow_upward_rounded,
+              titleSpacing: 16,
+              title: const FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  'InfinityVault',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: -0.6,
                   ),
                 ),
+              ),
+              actions: [
                 IconButton(
-                  tooltip: isConnected
+                  tooltip: 'Import',
+                  onPressed: gallery.isImporting ? null : _showImportSheet,
+                  icon: const Icon(Icons.add_rounded),
+                ),
+                IconButton(
+                  tooltip: backupProgress?.isActive == true
+                      ? 'Backup in progress'
+                      : isConnected
                       ? 'Telegram connected'
                       : 'Connect Telegram',
-                  onPressed: () => context.push('/telegram'),
+                  onPressed: () => context.push(
+                    backupProgress?.isActive == true
+                        ? '/device-backup'
+                        : '/telegram',
+                  ),
                   icon: Icon(
-                    isConnected
-                        ? Icons.cloud_done_outlined
+                    backupProgress?.isActive == true
+                        ? Icons.cloud_upload_outlined
+                        : isConnected
+                        ? Icons.cloud_outlined
                         : Icons.cloud_off_outlined,
                   ),
                 ),
                 PopupMenuButton<String>(
-                  tooltip: 'More views',
-                  onSelected: (route) => context.push(route),
-                  itemBuilder: (context) => const [
+                  tooltip: 'View options',
+                  icon: const Icon(Icons.tune_rounded),
+                  onSelected: (option) {
+                    final controller = ref.read(
+                      galleryControllerProvider.notifier,
+                    );
+                    switch (option) {
+                      case 'density':
+                        _cycleGridDensity(width);
+                      case 'sort':
+                        controller.toggleSortOrder();
+                      default:
+                        controller.setQuickFilter(
+                          GalleryQuickFilter.values.byName(option),
+                        );
+                    }
+                  },
+                  itemBuilder: (context) => [
+                    for (final (filter, label) in [
+                      (GalleryQuickFilter.all, 'All'),
+                      (GalleryQuickFilter.photo, 'Photos'),
+                      (GalleryQuickFilter.video, 'Videos'),
+                    ])
+                      CheckedPopupMenuItem(
+                        value: filter.name,
+                        checked: gallery.quickFilter == filter,
+                        child: Text(label),
+                      ),
+                    const PopupMenuDivider(),
                     PopupMenuItem(
-                      value: '/favorites',
+                      key: const Key('gallery_grid_density_button'),
+                      value: 'density',
                       child: ListTile(
-                        leading: Icon(Icons.star_border_rounded),
-                        title: Text('Favorites'),
                         contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.grid_view_rounded),
+                        title: Text('Grid · $crossAxisCount columns'),
                       ),
                     ),
                     PopupMenuItem(
-                      value: '/archive',
+                      value: 'sort',
                       child: ListTile(
-                        leading: Icon(Icons.archive_outlined),
-                        title: Text('Archive'),
                         contentPadding: EdgeInsets.zero,
-                      ),
-                    ),
-                    PopupMenuItem(
-                      value: '/trash',
-                      child: ListTile(
-                        leading: Icon(Icons.delete_outline),
-                        title: Text('Trash'),
-                        contentPadding: EdgeInsets.zero,
-                      ),
-                    ),
-                    PopupMenuItem(
-                      value: '/utilities',
-                      child: ListTile(
-                        leading: Icon(Icons.shield_outlined),
-                        title: Text('Utilities'),
-                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(
+                          gallery.sortOrder == MediaSortOrder.newest
+                              ? Icons.arrow_downward_rounded
+                              : Icons.arrow_upward_rounded,
+                        ),
+                        title: Text(
+                          gallery.sortOrder == MediaSortOrder.newest
+                              ? 'Show oldest first'
+                              : 'Show newest first',
+                        ),
                       ),
                     ),
                   ],
                 ),
+                const ProfileButton(),
+                const SizedBox(width: 6),
               ],
-            ),
-      floatingActionButton: selecting
-          ? null
-          : FloatingActionButton.extended(
-              heroTag: 'gallery_import_fab',
-              onPressed: gallery.isImporting ? null : _showImportSheet,
-              icon: const Icon(Icons.add_photo_alternate_outlined),
-              label: const Text('Import'),
             ),
       bottomNavigationBar: selecting
           ? SafeArea(
@@ -584,39 +597,23 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
           : null,
       body: Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  FilterChip(
-                    label: const Text('All'),
-                    selected: gallery.quickFilter == GalleryQuickFilter.all,
-                    onSelected: (_) => ref
-                        .read(galleryControllerProvider.notifier)
-                        .setQuickFilter(GalleryQuickFilter.all),
+          if (gallery.quickFilter != GalleryQuickFilter.all)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: InputChip(
+                  label: Text(
+                    gallery.quickFilter == GalleryQuickFilter.photo
+                        ? 'Photos only'
+                        : 'Videos only',
                   ),
-                  const SizedBox(width: 8),
-                  FilterChip(
-                    label: const Text('Photos'),
-                    selected: gallery.quickFilter == GalleryQuickFilter.photo,
-                    onSelected: (_) => ref
-                        .read(galleryControllerProvider.notifier)
-                        .setQuickFilter(GalleryQuickFilter.photo),
-                  ),
-                  const SizedBox(width: 8),
-                  FilterChip(
-                    label: const Text('Videos'),
-                    selected: gallery.quickFilter == GalleryQuickFilter.video,
-                    onSelected: (_) => ref
-                        .read(galleryControllerProvider.notifier)
-                        .setQuickFilter(GalleryQuickFilter.video),
-                  ),
-                ],
+                  onDeleted: () => ref
+                      .read(galleryControllerProvider.notifier)
+                      .setQuickFilter(GalleryQuickFilter.all),
+                ),
               ),
             ),
-          ),
           if (backupProgress != null && backupProgress.isActive)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
@@ -712,7 +709,9 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen> {
                         : 'Try switching back to All or importing new media.',
                     primaryActionLabel: 'Import media',
                     onPrimaryAction: _showImportSheet,
-                    secondaryActionLabel: 'Connect Telegram',
+                    secondaryActionLabel: isConnected
+                        ? 'Telegram backup'
+                        : 'Connect Telegram',
                     onSecondaryAction: () => context.push('/telegram'),
                   );
                 }

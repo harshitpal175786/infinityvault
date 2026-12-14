@@ -12,6 +12,7 @@ import 'package:infinityvault/core/database/repositories/tag_repository.dart';
 import 'package:infinityvault/core/logging/app_logger.dart';
 import 'package:infinityvault/core/security/secure_vault.dart';
 import 'package:infinityvault/core/storage/storage_paths.dart';
+import 'package:infinityvault/features/gallery/gallery_controller.dart';
 import 'package:infinityvault/services/thumbnail_service/thumbnail_service.dart';
 import 'package:infinityvault/shared/widgets/media_tile.dart';
 import 'package:material_ui/material_ui.dart';
@@ -98,6 +99,127 @@ void main() {
     );
   }
 
+  testWidgets('Photos and Collections retain independent scroll positions', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() async {
+      for (var i = 0; i < 24; i++) {
+        await seedItem('photo$i.jpg');
+        if (i < 10) await albumRepo.createAlbum('Album $i');
+      }
+    });
+    await tester.pumpWidget(buildApp());
+    await tester.pumpAndSettle();
+
+    Future<void> select(String label) async {
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+
+    double offset() => tester
+        .state<ScrollableState>(
+          find
+              .descendant(
+                of: find.byType(CustomScrollView),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        )
+        .position
+        .pixels;
+
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -220));
+    await tester.pumpAndSettle();
+    final photos = offset();
+    expect(photos, greaterThan(0));
+    await select('Collections');
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -310));
+    await tester.pumpAndSettle();
+    final albums = offset();
+    expect(albums, greaterThan(0));
+    await select('Photos');
+    expect(offset(), photos);
+    await select('Collections');
+    expect(offset(), albums);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('retained tabs hide a newly locked photo and keep the query', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final photo = (await tester.runAsync(
+      () => seedItem('private.jpg', favorite: true),
+    ))!;
+    final album = await albumRepo.createAlbum('Trip');
+    await albumRepo.addMedia(album.id, [photo.id]);
+    await tester.pumpWidget(buildApp());
+    await tester.pumpAndSettle();
+
+    Future<void> tap(String label) async {
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+
+    await tap('Search');
+    await tester.enterText(find.byType(TextField), 'private');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    expect(find.byType(MediaTile), findsOneWidget);
+    await tap('Photos');
+    await tester.longPress(find.byType(MediaTile));
+    await tester.pumpAndSettle();
+    await tap('Lock');
+    expect(find.byType(MediaTile), findsNothing);
+    await tap('Search');
+    expect(find.text('private'), findsOneWidget);
+    expect(find.text('No matching media'), findsOneWidget);
+    await tap('Collections');
+    await tap('Favorites');
+    expect(find.text('No Favorites'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tap('Trip');
+    expect(find.text('Album is empty'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
+  test('pagination skips a locked photo in the next gallery page', () async {
+    final oldSize = GalleryController.pageSize;
+    GalleryController.pageSize = 2;
+    addTearDown(() => GalleryController.pageSize = oldSize);
+    for (var i = 0; i < 4; i++) {
+      await seedItem('page$i.jpg');
+    }
+    final container = ProviderContainer(
+      overrides: [
+        appDatabaseProvider.overrideWith((ref) async => db),
+        secureKeyStoreProvider.overrideWithValue(InMemorySecureKeyStore()),
+      ],
+    );
+    addTearDown(container.dispose);
+    final first = await container.read(galleryControllerProvider.future);
+    final ids = first.items.map((item) => item.id).toSet();
+    final other = (await (db.select(
+      db.mediaItems,
+    )).get()).firstWhere((item) => !ids.contains(item.id));
+    final service = await container.read(lockedFolderServiceProvider.future);
+    await service.lockItems([other.id]);
+    final controller = container.read(galleryControllerProvider.notifier);
+    await controller.refresh();
+    await controller.loadMore();
+    final items = container.read(galleryControllerProvider).requireValue.items;
+    expect(items, hasLength(3));
+    expect(items.map((item) => item.id), isNot(contains(other.id)));
+  });
+
   testWidgets(
     'creates, renames, populates, removes from, and deletes albums + batch tags',
     (tester) async {
@@ -147,8 +269,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('#mountain'), findsOneWidget);
 
-      // Open Albums tab -> verify card -> open AlbumDetail -> remove 1 item -> back -> rename -> delete.
-      await tester.tap(find.text('Albums'));
+      // Open Collections -> verify card -> open AlbumDetail -> remove 1 item -> back -> rename -> delete.
+      await tester.tap(find.text('Collections'));
       await tester.pumpAndSettle();
       expect(find.text('Summer Trip'), findsOneWidget);
       expect(find.text('2 items'), findsOneWidget);
@@ -225,7 +347,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byIcon(Icons.search));
+    await tester.tap(find.text('Search'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Show filters'));
     await tester.pumpAndSettle();
 
     // Filter by query + Favorites + Has GPS + Camera.

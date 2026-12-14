@@ -174,7 +174,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Open Settings tab then Telegram Saved Messages.
+      // Open profile and Settings then Telegram Saved Messages.
+      await tester.tap(find.byTooltip('Profile and settings'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Settings'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Telegram Saved Messages'));

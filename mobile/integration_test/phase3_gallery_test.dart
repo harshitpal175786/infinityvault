@@ -77,9 +77,16 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Import'));
+      await tester.tap(find.byTooltip('Import'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Photo & Video Picker'));
+      // Android file IO may continue after the bottom sheet stops animating.
+      final result = find.byType(SnackBar);
+      final deadline = DateTime.now().add(const Duration(seconds: 20));
+      while (result.evaluate().isEmpty && DateTime.now().isBefore(deadline)) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.textContaining('2 items added'), findsOneWidget);
       await tester.pumpAndSettle();
 
       expect(find.byType(MediaTile), findsNWidgets(2));

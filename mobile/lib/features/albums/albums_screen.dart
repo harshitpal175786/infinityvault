@@ -6,6 +6,7 @@ import '../../app/providers/app_providers.dart';
 import '../../core/database/repositories/album_repository.dart';
 import '../../core/storage/storage_paths.dart';
 import '../../shared/widgets/empty_state_view.dart';
+import '../dashboard/profile_button.dart';
 
 class AlbumsScreen extends ConsumerWidget {
   const AlbumsScreen({super.key});
@@ -95,16 +96,14 @@ class AlbumsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final repoAsync = ref.watch(albumRepositoryProvider);
     final paths = ref.watch(storagePathsProvider).value;
+    final locked = ref.watch(lockedMediaIdsProvider).value;
     final width = MediaQuery.sizeOf(context).width;
     final crossAxisCount = width >= 900 ? 4 : (width >= 600 ? 3 : 2);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Albums')),
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'albums_create_fab',
-        onPressed: () => _showCreateDialog(context, ref),
-        icon: const Icon(Icons.create_new_folder_outlined),
-        label: const Text('New album'),
+      appBar: AppBar(
+        title: const Text('Collections'),
+        actions: const [ProfileButton(), SizedBox(width: 6)],
       ),
       body: repoAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
@@ -120,39 +119,141 @@ class AlbumsScreen extends ConsumerWidget {
               return const Center(child: CircularProgressIndicator());
             }
             final albums = snapshot.data!;
-            if (albums.isEmpty) {
-              return EmptyStateView(
-                icon: Icons.collections_bookmark_outlined,
-                title: 'No albums yet',
-                subtitle: 'Group photos into albums without duplicating original files.',
-                primaryActionLabel: 'Create album',
-                onPrimaryAction: () => _showCreateDialog(context, ref),
-              );
-            }
-
-            return GridView.builder(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 88),
-              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: crossAxisCount,
-                mainAxisSpacing: 12,
-                crossAxisSpacing: 12,
-                childAspectRatio: 0.85,
-              ),
-              itemCount: albums.length,
-              itemBuilder: (context, index) {
-                final album = albums[index];
-                return _AlbumCard(
-                  album: album,
-                  paths: paths,
-                  onTap: () =>
-                      context.push('/albums/${album.id}', extra: album.name),
-                  onEdit: () => _showRenameDialog(context, ref, album),
-                  onDelete: () => _confirmDelete(context, ref, album),
-                );
-              },
+            return CustomScrollView(
+              slivers: [
+                const SliverToBoxAdapter(child: _CollectionShortcuts()),
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 16, 12, 4),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Albums',
+                            style: Theme.of(context).textTheme.titleLarge,
+                          ),
+                        ),
+                        TextButton.icon(
+                          onPressed: () => _showCreateDialog(context, ref),
+                          icon: const Icon(Icons.add),
+                          label: const Text('New album'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (albums.isEmpty)
+                  const SliverToBoxAdapter(
+                    child: EmptyStateView(
+                      icon: Icons.photo_album_outlined,
+                      title: 'No albums yet',
+                      subtitle: 'Create an album to group photos without making extra copies.',
+                    ),
+                  )
+                else
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
+                    sliver: SliverGrid.builder(
+                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: crossAxisCount,
+                        mainAxisSpacing: 12,
+                        crossAxisSpacing: 12,
+                        childAspectRatio: 0.85,
+                      ),
+                      itemCount: albums.length,
+                      itemBuilder: (context, index) {
+                        final album = albums[index];
+                        return _AlbumCard(
+                          album: album,
+                          paths:
+                              locked == null ||
+                                  locked.contains(album.coverMediaId)
+                              ? null
+                              : paths,
+                          onTap: () => context.push(
+                            '/albums/${album.id}',
+                            extra: album.name,
+                          ),
+                          onEdit: () => _showRenameDialog(context, ref, album),
+                          onDelete: () => _confirmDelete(context, ref, album),
+                        );
+                      },
+                    ),
+                  ),
+              ],
             );
           },
         ),
+      ),
+    );
+  }
+}
+
+class _CollectionShortcuts extends StatelessWidget {
+  const _CollectionShortcuts();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final largeText = MediaQuery.textScalerOf(context).scale(14) > 18;
+          final columns = constraints.maxWidth >= 720 && !largeText
+              ? 4
+              : constraints.maxWidth < 310 || largeText
+              ? 1
+              : 2;
+          final width = (constraints.maxWidth - 10 * (columns - 1)) / columns;
+          return Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              for (final (label, icon, route) in [
+                ('Favorites', Icons.star_rounded, '/favorites'),
+                ('Archive', Icons.archive_outlined, '/archive'),
+                ('Trash', Icons.delete_outline_rounded, '/trash'),
+                ('Locked Folder', Icons.lock_outline_rounded, '/locked'),
+              ])
+                SizedBox(
+                  width: width,
+                  child: Material(
+                    color: theme.colorScheme.primaryContainer,
+                    borderRadius: BorderRadius.circular(20),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: () => context.push(route),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 18,
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              icon,
+                              color: theme.colorScheme.primary,
+                              size: 22,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                label,
+                                style: theme.textTheme.labelLarge?.copyWith(
+                                  color: theme.colorScheme.onPrimaryContainer,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          );
+        },
       ),
     );
   }
