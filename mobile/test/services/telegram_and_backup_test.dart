@@ -162,6 +162,7 @@ class _FakeTelegramGateway implements TelegramGateway {
   Future<File> downloadMediaFromSavedMessages({
     required int messageId,
     required File destinationFile,
+    TelegramDownloadPriority? priority,
     TelegramProgressCallback? onProgress,
   }) async {
     downloadCallCount += 1;

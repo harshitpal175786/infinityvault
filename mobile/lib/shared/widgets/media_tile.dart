@@ -16,13 +16,13 @@ class MediaTile extends ConsumerStatefulWidget {
   const MediaTile({
     super.key,
     required this.item,
-    this.onTap,
+    this.onOpen,
     this.onLongPress,
     this.selected = false,
   });
 
   final MediaItem item;
-  final VoidCallback? onTap;
+  final ValueChanged<ImageProvider?>? onOpen;
   final VoidCallback? onLongPress;
   final bool selected;
 
@@ -35,6 +35,7 @@ class _MediaTileState extends ConsumerState<MediaTile> {
   VoidCallback? _unsubscribe;
   ScrollPosition? _scroll;
   File? _file;
+  ImageProvider? _preview;
   int _generation = 0;
   bool _checkingVisibility = false;
   bool _retried = false;
@@ -70,6 +71,7 @@ class _MediaTileState extends ConsumerState<MediaTile> {
   void _bind(StoragePaths? paths) {
     _unsubscribe?.call();
     _paths = paths;
+    _preview = null;
     _retried = false;
     _unsubscribe = paths?.thumbnailIndex.listen(widget.item.id, () {
       if (!mounted) return;
@@ -199,7 +201,9 @@ class _MediaTileState extends ConsumerState<MediaTile> {
       clipBehavior: Clip.antiAlias,
       borderRadius: BorderRadius.circular(4),
       child: InkWell(
-        onTap: widget.onTap,
+        onTap: widget.onOpen == null
+            ? null
+            : () => widget.onOpen!(_file == null ? null : _preview),
         onLongPress: widget.onLongPress,
         child: Stack(
           fit: StackFit.expand,
@@ -293,14 +297,15 @@ class _MediaTileState extends ConsumerState<MediaTile> {
           1,
           400,
         );
+        _preview = ResizeImage(
+          FileImage(file),
+          width: edge,
+          height: edge,
+          policy: ResizeImagePolicy.fit,
+        );
         return Image(
           key: ValueKey(widget.item.id),
-          image: ResizeImage(
-            FileImage(file),
-            width: edge,
-            height: edge,
-            policy: ResizeImagePolicy.fit,
-          ),
+          image: _preview!,
           fit: BoxFit.cover,
           filterQuality: FilterQuality.low,
           gaplessPlayback: true,

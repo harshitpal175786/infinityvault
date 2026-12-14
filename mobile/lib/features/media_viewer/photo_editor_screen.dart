@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 
 import '../../app/providers/app_providers.dart';
 import '../../core/database/app_database.dart';
+import 'viewer_photo_page.dart';
 
 Future<String> _encodeEditedImage({
   required String srcPath,
@@ -24,6 +25,7 @@ Future<String> _encodeEditedImage({
     if (decoded == null) {
       throw Exception('Could not decode image.');
     }
+    decoded = img.bakeOrientation(decoded);
     if (quarterTurns != 0) {
       decoded = img.copyRotate(decoded, angle: quarterTurns * 90);
     }
@@ -43,12 +45,25 @@ Future<String> _encodeEditedImage({
       final y = ((decoded.height - ch) / 2).round();
       decoded = img.copyCrop(decoded, x: x, y: y, width: cw, height: ch);
     }
-    if (brightness.abs() > 0.01 || (contrast - 1.0).abs() > 0.01) {
-      decoded = img.adjustColor(
-        decoded,
-        brightness: (1.0 + brightness).clamp(0.2, 2.0),
-        contrast: contrast,
+    // Apply the same additive brightness and midpoint contrast as the preview.
+    if (brightness != 0 || contrast != 1) {
+      if (decoded.format != img.Format.uint8 || decoded.hasPalette) {
+        decoded = decoded.convert(format: img.Format.uint8, numChannels: 3);
+      }
+      final table = List.generate(
+        256,
+        (v) => ((v - 128) * contrast + 128 + 255 * brightness).round().clamp(
+          0,
+          255,
+        ),
       );
+      for (final pixel in decoded) {
+        pixel.setRgb(
+          table[pixel.r.toInt()],
+          table[pixel.g.toInt()],
+          table[pixel.b.toInt()],
+        );
+      }
     }
     final outFile = File(outPath);
     outFile.writeAsBytesSync(img.encodeJpg(decoded, quality: 92));
@@ -105,6 +120,7 @@ class _PhotoEditorScreenState extends ConsumerState<PhotoEditorScreen> {
   Future<void> _saveCopy() async {
     if (_saving) return;
     setState(() => _saving = true);
+    File? temporary;
     try {
       final paths = await ref.read(storagePathsProvider.future);
       final mediaService = await ref.read(mediaServiceProvider.future);
@@ -125,6 +141,7 @@ class _PhotoEditorScreenState extends ConsumerState<PhotoEditorScreen> {
       final brightness = _brightness;
       final contrast = _contrast;
 
+      temporary = File(outPath);
       final savedPath = await _encodeEditedImage(
         srcPath: srcPath,
         outPath: outPath,
@@ -145,9 +162,6 @@ class _PhotoEditorScreenState extends ConsumerState<PhotoEditorScreen> {
             DateTime.tryParse(widget.item.captureTime)?.toUtc() ??
             DateTime.now().toUtc(),
       );
-      if (tempFile.existsSync()) {
-        await tempFile.delete();
-      }
       if (!mounted) return;
       Navigator.of(context).pop(res.item);
     } catch (err) {
@@ -155,6 +169,14 @@ class _PhotoEditorScreenState extends ConsumerState<PhotoEditorScreen> {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text('Failed to save edit: $err')));
       setState(() => _saving = false);
+    } finally {
+      try {
+        if (temporary != null && await temporary.exists()) {
+          await temporary.delete();
+        }
+      } on FileSystemException {
+        // The temporary directory can be reclaimed by Android.
+      }
     }
   }
 
@@ -204,8 +226,12 @@ class _PhotoEditorScreenState extends ConsumerState<PhotoEditorScreen> {
                     flipX: _flipHorizontal,
                     child: RotatedBox(
                       quarterTurns: _quarterTurns % 4,
-                      child: Image.file(
-                        widget.sourceFile,
+                      child: Image(
+                        image: screenPhoto(
+                          widget.sourceFile,
+                          MediaQuery.sizeOf(context),
+                          MediaQuery.devicePixelRatioOf(context),
+                        ),
                         fit: _crop == _CropPreset.original
                             ? BoxFit.contain
                             : BoxFit.cover,

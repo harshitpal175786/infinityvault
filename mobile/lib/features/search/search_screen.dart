@@ -378,10 +378,11 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                       final item = results[index];
                       return MediaTile(
                         item: item,
-                        onTap: () {
+                        onOpen: (preview) {
                           Navigator.of(context, rootNavigator: true).push(
                             MaterialPageRoute<void>(
                               builder: (_) => MediaViewerScreen(
+                                initialPreview: preview,
                                 initialItems: results,
                                 initialIndex: index,
                               ),

@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
+
 enum TelegramAuthStage {
   unconfigured,
   waitPhoneNumber,
@@ -92,6 +94,9 @@ class TelegramSavedMessage {
   final double? duration;
   final String caption;
 }
+
+/// Active photos can promote a speculative download without restarting it.
+typedef TelegramDownloadPriority = ValueListenable<int>;
 
 typedef TelegramProgressCallback = void Function(
   int processedBytes,

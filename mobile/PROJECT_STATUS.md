@@ -7,6 +7,18 @@
 
 ---
 
+## UX 3 · Photo opening and editing · 2026-12-15
+
+The viewer reuses the tapped tile image, decodes the original to the display size and requests native resolution on zoom. The first selection starts immediately. Subsequent pages wait for scrolling to end and 120 ms of stability. Offline and failed downloads retain the preview and offer Retry.
+
+After the first sharp frame and 450 ms of inactivity, Android may fetch one adjacent photo on each side, serially, on validated unmetered Wi-Fi or Ethernet. This warms the disk cache. Unknown sizes, photos over 32 MiB, videos and trashed items are skipped. Tapping a prefetch promotes the shared transfer. Already-started transfers can finish in the cache. Viewer and editor references protect files from eviction.
+
+The editor requests the original when necessary, applies orientation and the preview color adjustment to the full image and imports a separate JPEG. The original remains untouched. Local testing covered original SHA-256 after cancellation and saving, crop dimensions, rotation, flipping, brightness, contrast, transfer priority, retry, upper-case extensions, paging, stale completions and cache protection.
+
+**Local checks passed.** Formatting, strict analysis, all 64 unit and widget tests and the ARM64 debug build passed. The isolated QA APK installed on RMX1921. ADB disconnected before usable timing results came back. The regular app update, Android viewer checks and live Telegram verification remain pending.
+
+For the profile run use `tool/photo_profile.dart` as the entry point in a separate Android QA package. The fixture uses a 3000 × 2000 JPEG, a prepared preview, 20 viewer opens and a simulated 100 ms transfer. The log records time from navigation to the first rendered image and screen-sized image, plus checksum and neighbor policy checks. These timings exclude physical touch latency and live Telegram traffic.
+
 ## UX 2 · Right-edge date scrubber · 2026-12-15
 
 The handle now tracks small scrolls, retains the finger's grab point and stays at the chosen date after a jump. The handle and date label update independently of the gallery. Loaded grid previews move at most once per display frame. For dates outside the loaded page, the label previews the month and releasing loads that month. Cancellation restores the previous position.

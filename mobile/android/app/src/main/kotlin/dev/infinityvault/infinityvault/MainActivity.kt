@@ -10,6 +10,8 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.media.MediaMetadataRetriever
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -33,6 +35,17 @@ class MainActivity : FlutterFragmentActivity() {
             "dev.infinityvault/media_tools"
         ).setMethodCallHandler { call, result ->
             when (call.method) {
+                "canPrefetchPhotos" -> {
+                    val network = getSystemService(ConnectivityManager::class.java)
+                    val caps = network.getNetworkCapabilities(network.activeNetwork)
+                    result.success(
+                        caps != null &&
+                            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
+                            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
+                            (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+                    )
+                }
                 "createImageThumbnail" -> {
                     val sourcePath = call.argument<String>("sourcePath")
                     val thumbPath = call.argument<String>("thumbPath")

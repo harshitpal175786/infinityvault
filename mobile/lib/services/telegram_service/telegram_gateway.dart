@@ -34,6 +34,7 @@ abstract interface class TelegramGateway {
   Future<File> downloadMediaFromSavedMessages({
     required int messageId,
     required File destinationFile,
+    TelegramDownloadPriority? priority,
     TelegramProgressCallback? onProgress,
   });
 

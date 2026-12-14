@@ -1044,7 +1044,7 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen>
                                                     MediaTile(
                                                       item: memory,
                                                       selected: false,
-                                                      onTap: () {
+                                                      onOpen: (preview) {
                                                         Navigator.of(
                                                           context,
                                                           rootNavigator: true,
@@ -1054,6 +1054,8 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen>
                                                           >(
                                                             builder: (_) =>
                                                                 MediaViewerScreen(
+                                                                  initialPreview:
+                                                                      preview,
                                                                   initialItems:
                                                                       gallery
                                                                           .memories,
@@ -1153,7 +1155,7 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen>
                                             ),
                                             onLongPress: () =>
                                                 _beginRange(item.id),
-                                            onTap: () {
+                                            onOpen: (preview) {
                                               if (selecting) {
                                                 _toggleSelection(item.id);
                                                 return;
@@ -1165,6 +1167,7 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen>
                                                 MaterialPageRoute<void>(
                                                   builder: (_) =>
                                                       MediaViewerScreen(
+                                                        initialPreview: preview,
                                                         initialItems:
                                                             gallery.items,
                                                         initialIndex: flatIndex,

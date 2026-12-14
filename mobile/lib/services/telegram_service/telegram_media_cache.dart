@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:path/path.dart' as p;
 
 import '../../core/database/app_database.dart';
@@ -28,7 +29,11 @@ class TelegramMediaCache {
 
   static const int defaultMaxCacheBytes = 500 * 1024 * 1024; // 500 MB cap
 
-  final Map<String, Future<File>> _inFlightDownloads = {};
+  final _inFlightDownloads = <String, _OriginalTransfer>{};
+  final _protectedPaths = <String, int>{};
+  bool _deferredEviction = false;
+  Future<void> _evictionTail = Future.value();
+  bool _disposed = false;
   final Set<String> _queuedOrActiveThumbs = {};
   final Set<String> _failedThumbIds = {};
   final _pendingThumbQueue = ListQueue<({MediaItem item, bool visibleOnly})>();
@@ -192,18 +197,62 @@ class TelegramMediaCache {
     }
   }
 
-  /// Ensures the original file is available on disk, downloading from Telegram
-  /// Saved Messages into `telegram_cache/` if needed. Concurrent callers for the
-  /// same `mediaId` share a single download.
+  /// Protect the original for the entire time a viewer or editor needs it,
+  /// including the interval between a download and Flutter opening the file.
+  void Function() protectOriginal(MediaItem item) {
+    final path = _cacheFileFor(item).path;
+    _protectedPaths[path] = (_protectedPaths[path] ?? 0) + 1;
+    var released = false;
+    return () {
+      if (released) return;
+      released = true;
+      final count = _protectedPaths[path]!;
+      if (count > 1) {
+        _protectedPaths[path] = count - 1;
+      } else {
+        _protectedPaths.remove(path);
+        if (_deferredEviction && !_disposed) {
+          _deferredEviction = false;
+          unawaited(evictLeastRecentlyUsed());
+        }
+      }
+    };
+  }
+
+  /// Prefetch never queues behind another transfer. A newly selected photo
+  /// starts immediately, or raises the priority of the same transfer.
+  Future<void> prefetchPhoto(MediaItem item) async {
+    if (_disposed ||
+        item.mediaType != 'photo' ||
+        item.trashedAt != null ||
+        item.telegramMessageId == null ||
+        item.sizeBytes <= 0 ||
+        item.sizeBytes > 32 * 1024 * 1024 ||
+        item.sizeBytes > maxCacheBytes ||
+        _inFlightDownloads.isNotEmpty ||
+        findCachedOriginal(item) != null) {
+      return;
+    }
+    try {
+      await _startTransfer(item, priority: 1);
+    } on Exception {
+      // A speculative miss must never mark an item failed or interrupt paging.
+    }
+  }
+
   Future<File> ensureLocalOriginal(
     MediaItem item, {
     TelegramProgressCallback? onProgress,
   }) {
+    final running = _inFlightDownloads[item.id];
+    if (running != null) {
+      if (onProgress != null) running.listeners.add(onProgress);
+      running.priority.value = 32;
+      return running.result;
+    }
     final existing = findCachedOriginal(item);
     if (existing != null) return Future.value(existing);
-
-    final msgId = item.telegramMessageId;
-    if (msgId == null) {
+    if (item.telegramMessageId == null) {
       return Future.error(
         const TelegramGatewayException(
           'Original file is missing locally and has no Telegram backup message ID.',
@@ -211,44 +260,64 @@ class TelegramMediaCache {
         ),
       );
     }
-
-    final inFlight = _inFlightDownloads[item.id];
-    if (inFlight != null) return inFlight;
-
-    final destination = _cacheFileFor(item);
-    final future = _downloadWithCleanup(
-      item.id,
-      msgId,
-      destination,
-      onProgress,
-    );
-    _inFlightDownloads[item.id] = future;
-    return future;
+    return _startTransfer(item, priority: 32, onProgress: onProgress);
   }
 
-  Future<File> _downloadWithCleanup(
-    String mediaId,
-    int msgId,
-    File destination,
+  Future<File> _startTransfer(
+    MediaItem item, {
+    required int priority,
     TelegramProgressCallback? onProgress,
-  ) async {
-    try {
-      final downloaded = await _gateway.downloadMediaFromSavedMessages(
-        messageId: msgId,
-        destinationFile: destination,
-        onProgress: onProgress,
-      );
-      unawaited(evictLeastRecentlyUsed(protectPath: downloaded.path));
-      return downloaded;
-    } finally {
-      _inFlightDownloads.remove(mediaId);
-    }
+  }) {
+    final transfer = _OriginalTransfer(priority);
+    if (onProgress != null) transfer.listeners.add(onProgress);
+    _inFlightDownloads[item.id] = transfer;
+    transfer.result =
+        Future.sync(
+              () => _gateway.downloadMediaFromSavedMessages(
+                messageId: item.telegramMessageId!,
+                destinationFile: _cacheFileFor(item),
+                priority: transfer.priority,
+                onProgress: transfer.progress,
+              ),
+            )
+            .then((file) {
+              if (!_disposed) {
+                unawaited(evictLeastRecentlyUsed(protectPath: file.path));
+              }
+              return file;
+            })
+            .whenComplete(() {
+              _inFlightDownloads.remove(item.id);
+              transfer.priority.dispose();
+              transfer.listeners.clear();
+            });
+    return transfer.result;
+  }
+
+  void stopProgress(String id, TelegramProgressCallback listener) {
+    _inFlightDownloads[id]?.listeners.remove(listener);
   }
 
   /// Evicts oldest files in `telegram_cache/` when total size exceeds
   /// [maxCacheBytes], shrinking down to ~85% of the cap while leaving
   /// [protectPath] (the just-downloaded file) untouched.
-  Future<int> evictLeastRecentlyUsed({String? protectPath}) async {
+  Future<int> evictLeastRecentlyUsed({String? protectPath}) {
+    if (_disposed || maxCacheBytes <= 0) return Future.value(0);
+    // Serialize disk scans so concurrent completions cannot both evict from
+    // the same stale size snapshot. Dispose waits for this queue to drain.
+    final result = _evictionTail.then((_) async {
+      try {
+        return await _evict(protectPath);
+      } on FileSystemException {
+        // Android may reclaim the cache directory during enumeration.
+        return 0;
+      }
+    });
+    _evictionTail = result.then<void>((_) {});
+    return result;
+  }
+
+  Future<int> _evict(String? protectPath) async {
     final dir = _paths.telegramCacheDir;
     if (!dir.existsSync() || maxCacheBytes <= 0) return 0;
 
@@ -266,6 +335,7 @@ class TelegramMediaCache {
       }
     }
 
+    _deferredEviction = false;
     if (totalBytes <= maxCacheBytes) return 0;
     final targetBytes = (maxCacheBytes * 0.85).round();
     files.sort((a, b) => a.modified.compareTo(b.modified));
@@ -273,7 +343,10 @@ class TelegramMediaCache {
     var freed = 0;
     for (final entry in files) {
       if (totalBytes - freed <= targetBytes) break;
-      if (protectPath != null && entry.file.path == protectPath) continue;
+      if (_protectedPaths.containsKey(entry.file.path)) {
+        continue;
+      }
+      if (entry.file.path == protectPath) continue;
       try {
         await entry.file.delete();
         freed += entry.bytes;
@@ -281,6 +354,8 @@ class TelegramMediaCache {
         // Ignore deletion race.
       }
     }
+    _deferredEviction =
+        totalBytes - freed > maxCacheBytes && _protectedPaths.isNotEmpty;
     return freed;
   }
 
@@ -291,7 +366,22 @@ class TelegramMediaCache {
   }
 
   Future<void> dispose() async {
+    _disposed = true;
     _pendingThumbQueue.clear();
+    await _evictionTail;
     await _thumbReadyController.close();
+  }
+}
+
+class _OriginalTransfer {
+  _OriginalTransfer(int value) : priority = ValueNotifier(value);
+  final ValueNotifier<int> priority;
+  final listeners = <TelegramProgressCallback>{};
+  late final Future<File> result;
+
+  void progress(int bytes, int total) {
+    for (final listener in listeners.toList()) {
+      listener(bytes, total);
+    }
   }
 }

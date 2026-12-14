@@ -1,12 +1,12 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:path/path.dart' as p;
 
 import '../../app/providers/app_providers.dart';
 import '../../core/database/app_database.dart';
-import '../../core/storage/storage_paths.dart';
+import 'viewer_photo_page.dart';
 import 'photo_editor_screen.dart';
 import 'video_player_surface.dart';
 import 'viewer_info_sheet.dart';
@@ -16,10 +16,12 @@ class MediaViewerScreen extends ConsumerStatefulWidget {
     super.key,
     required this.initialItems,
     this.initialIndex = 0,
+    this.initialPreview,
   });
 
   final List<MediaItem> initialItems;
   final int initialIndex;
+  final ImageProvider? initialPreview;
 
   @override
   ConsumerState<MediaViewerScreen> createState() => _MediaViewerScreenState();
@@ -32,6 +34,24 @@ class _MediaViewerScreenState extends ConsumerState<MediaViewerScreen> {
   bool _chromeVisible = true;
   bool _isZoomed = false;
   double _dragOffsetY = 0;
+  late final String? _initialId;
+  Timer? _settleTimer;
+  bool _settled = true;
+  bool _openingEditor = false;
+
+  bool _onPageScroll(ScrollNotification event) {
+    if (event.depth != 0 || event.metrics.axis != Axis.horizontal) return false;
+    if (event is ScrollStartNotification) {
+      _settleTimer?.cancel();
+      if (_settled) setState(() => _settled = false);
+    } else if (event is ScrollEndNotification) {
+      _settleTimer?.cancel();
+      _settleTimer = Timer(const Duration(milliseconds: 120), () {
+        if (mounted) setState(() => _settled = true);
+      });
+    }
+    return false;
+  }
 
   void _handleVerticalDragUpdate(DragUpdateDetails details) {
     if (_isZoomed) return;
@@ -63,11 +83,13 @@ class _MediaViewerScreenState extends ConsumerState<MediaViewerScreen> {
       0,
       _items.isEmpty ? 0 : _items.length - 1,
     );
+    _initialId = _currentItem?.id;
     _pageController = PageController(initialPage: _currentIndex);
   }
 
   @override
   void dispose() {
+    _settleTimer?.cancel();
     _pageController.dispose();
     super.dispose();
   }
@@ -175,39 +197,70 @@ class _MediaViewerScreenState extends ConsumerState<MediaViewerScreen> {
   }
 
   Future<void> _openPhotoEditor(MediaItem item) async {
-    final paths = await ref.read(storagePathsProvider.future);
-    File? source;
-    final original = paths.resolveLocal(item.localPath);
-    if (original.existsSync()) {
-      source = original;
-    } else if (item.telegramMessageId != null) {
+    if (_openingEditor) return;
+    setState(() => _openingEditor = true);
+    VoidCallback? release;
+    bool current() => mounted && _currentItem?.id == item.id;
+    try {
       final cache = await ref.read(telegramMediaCacheProvider.future);
-      source = cache.findCachedOriginal(item);
-    }
-    if (source == null || !mounted) {
-      if (mounted) {
+      if (!mounted || !current()) return;
+      release = cache.protectOriginal(item);
+      var source = cache.findCachedOriginal(item);
+      if (source == null && item.telegramMessageId != null) {
+        final fetch = await showDialog<bool>(
+          context: context,
+          builder: (dialog) => AlertDialog(
+            title: const Text('Download original to edit?'),
+            content: const Text(
+              'Edits use the full photo and save a separate copy.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialog, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialog, true),
+                child: const Text('Download'),
+              ),
+            ],
+          ),
+        );
+        if (fetch != true || !current()) return;
+        source = await cache.ensureLocalOriginal(item);
+      }
+      if (!mounted || !current()) return;
+      if (source == null) throw const FileSystemException('Missing original');
+      final file = source;
+      final saved = await Navigator.of(context).push<MediaItem>(
+        MaterialPageRoute<MediaItem>(
+          builder: (_) => PhotoEditorScreen(item: item, sourceFile: file),
+        ),
+      );
+      if (!mounted || saved == null || !current()) return;
+      setState(() {
+        _items.insert(_currentIndex + 1, saved);
+        _currentIndex += 1;
+        _isZoomed = false;
+      });
+      _pageController.jumpToPage(_currentIndex);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Saved edited copy: ${saved.originalName}')),
+      );
+    } on Exception catch (_) {
+      if (mounted && current()) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Download the original photo first to edit it.'),
+            content: Text(
+              'Could not download the original. Check your connection and retry.',
+            ),
           ),
         );
       }
-      return;
+    } finally {
+      release?.call();
+      if (mounted) setState(() => _openingEditor = false);
     }
-    final saved = await Navigator.of(context).push<MediaItem>(
-      MaterialPageRoute<MediaItem>(
-        builder: (_) => PhotoEditorScreen(item: item, sourceFile: source!),
-      ),
-    );
-    if (saved == null || !mounted) return;
-    setState(() {
-      _items.insert(_currentIndex + 1, saved);
-      _currentIndex += 1;
-    });
-    _pageController.jumpToPage(_currentIndex);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Saved edited copy: ${saved.originalName}')),
-    );
   }
 
   Future<void> _runOcrScan(MediaItem item) async {
@@ -310,40 +363,55 @@ class _MediaViewerScreenState extends ConsumerState<MediaViewerScreen> {
               offset: Offset(0, _dragOffsetY),
               child: Transform.scale(
                 scale: dragScale,
-                child: PageView.builder(
-                  controller: _pageController,
-                  physics: _isZoomed
-                      ? const NeverScrollableScrollPhysics()
-                      : const PageScrollPhysics(),
-                  itemCount: _items.length,
-                  onPageChanged: (index) {
-                    setState(() {
-                      _currentIndex = index;
-                      _isZoomed = false;
-                      _dragOffsetY = 0;
-                    });
-                  },
-                  itemBuilder: (context, index) {
-                    final pageItem = _items[index];
-                    if (pageItem.mediaType == 'video') {
-                      return VideoPlayerSurface(
-                        item: pageItem,
-                        onTapSurface: () =>
-                            setState(() => _chromeVisible = !_chromeVisible),
-                      );
-                    }
-                    return _ZoomablePhotoPage(
-                      item: pageItem,
-                      paths: paths,
-                      onTap: () =>
-                          setState(() => _chromeVisible = !_chromeVisible),
-                      onZoomChanged: (zoomed) {
-                        if (zoomed != _isZoomed) {
-                          setState(() => _isZoomed = zoomed);
+                child: NotificationListener<ScrollNotification>(
+                  onNotification: _onPageScroll,
+                  child: PageView.builder(
+                    controller: _pageController,
+                    physics: _isZoomed
+                        ? const NeverScrollableScrollPhysics()
+                        : const PageScrollPhysics(),
+                    itemCount: _items.length,
+                    onPageChanged: (index) {
+                      setState(() {
+                        _currentIndex = index;
+                        _isZoomed = false;
+                        _dragOffsetY = 0;
+                      });
+                    },
+                    itemBuilder: (context, index) {
+                      final pageItem = _items[index];
+                      if (pageItem.mediaType == 'video') {
+                        if (index != _currentIndex || !_settled) {
+                          return const SizedBox.expand();
                         }
-                      },
-                    );
-                  },
+                        return VideoPlayerSurface(
+                          item: pageItem,
+                          onTapSurface: () =>
+                              setState(() => _chromeVisible = !_chromeVisible),
+                        );
+                      }
+                      return ViewerPhotoPage(
+                        key: ValueKey(pageItem.id),
+                        item: pageItem,
+                        active: _settled && index == _currentIndex,
+                        neighbors: [
+                          if (index + 1 < _items.length) _items[index + 1],
+                          if (index > 0) _items[index - 1],
+                        ],
+                        initialPreview: pageItem.id == _initialId
+                            ? widget.initialPreview
+                            : null,
+                        paths: paths,
+                        onTap: () =>
+                            setState(() => _chromeVisible = !_chromeVisible),
+                        onZoomChanged: (zoomed) {
+                          if (index == _currentIndex && zoomed != _isZoomed) {
+                            setState(() => _isZoomed = zoomed);
+                          }
+                        },
+                      );
+                    },
+                  ),
                 ),
               ),
             ),
@@ -388,7 +456,9 @@ class _MediaViewerScreenState extends ConsumerState<MediaViewerScreen> {
                         IconButton(
                           tooltip: 'Edit photo',
                           color: Colors.white,
-                          onPressed: () => _openPhotoEditor(item),
+                          onPressed: _openingEditor
+                              ? null
+                              : () => _openPhotoEditor(item),
                           icon: const Icon(Icons.tune_rounded),
                         ),
                         IconButton(
@@ -518,238 +588,6 @@ class _ViewerAction extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _ZoomablePhotoPage extends ConsumerStatefulWidget {
-  const _ZoomablePhotoPage({
-    required this.item,
-    required this.paths,
-    required this.onTap,
-    required this.onZoomChanged,
-  });
-
-  final MediaItem item;
-  final StoragePaths? paths;
-  final VoidCallback onTap;
-  final ValueChanged<bool> onZoomChanged;
-
-  @override
-  ConsumerState<_ZoomablePhotoPage> createState() => _ZoomablePhotoPageState();
-}
-
-class _ZoomablePhotoPageState extends ConsumerState<_ZoomablePhotoPage> {
-  final _transformController = TransformationController();
-  TapDownDetails? _doubleTapDetails;
-  File? _displayedOriginal;
-
-  void _releaseOriginal() {
-    final original = _displayedOriginal;
-    _displayedOriginal = null;
-    if (original == null) return;
-    final key = FileImage(original);
-    final cache = PaintingBinding.instance.imageCache;
-    if (!cache.statusForKey(key).live) cache.evict(key, includeLive: false);
-  }
-
-  File? _remoteCachedFile;
-  bool _downloadingRemote = false;
-  double? _downloadProgress;
-  bool _isZoomedLocal = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _maybeDownloadRemote();
-  }
-
-  @override
-  void didUpdateWidget(covariant _ZoomablePhotoPage oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.item.id != widget.item.id) {
-      _releaseOriginal();
-      _remoteCachedFile = null;
-      _downloadingRemote = false;
-      _downloadProgress = null;
-      _maybeDownloadRemote();
-    }
-  }
-
-  File? _cachedOriginalFile(StoragePaths paths) {
-    final ext = p.extension(widget.item.originalName).toLowerCase();
-    final safeExt = ext.length > 12 ? ext.substring(0, 12) : ext;
-    final cached = paths.telegramCacheFile(widget.item.id, safeExt);
-    return cached.existsSync() ? cached : null;
-  }
-
-  Future<void> _maybeDownloadRemote() async {
-    final paths = widget.paths;
-    final requestedId = widget.item.id;
-    if (paths == null || widget.item.telegramMessageId == null) return;
-    final original = paths.resolveLocal(widget.item.localPath);
-    if (original.existsSync()) return;
-    final existingCache = _cachedOriginalFile(paths);
-    if (existingCache != null) {
-      if (mounted) setState(() => _remoteCachedFile = existingCache);
-      return;
-    }
-
-    setState(() {
-      _downloadingRemote = true;
-      _downloadProgress = null;
-    });
-    try {
-      final cache = await ref.read(telegramMediaCacheProvider.future);
-      if (!mounted || requestedId != widget.item.id) return;
-      final downloaded = await cache.ensureLocalOriginal(
-        widget.item,
-        onProgress: (sent, total) {
-          if (!mounted || requestedId != widget.item.id || total <= 0) return;
-          setState(() => _downloadProgress = (sent / total).clamp(0.0, 1.0));
-        },
-      );
-      if (mounted && requestedId == widget.item.id) {
-        setState(() {
-          _remoteCachedFile = downloaded;
-          _downloadingRemote = false;
-          _downloadProgress = null;
-        });
-      }
-    } catch (_) {
-      if (mounted && requestedId == widget.item.id) {
-        setState(() {
-          _downloadingRemote = false;
-          _downloadProgress = null;
-        });
-      }
-    }
-  }
-
-  @override
-  void dispose() {
-    _releaseOriginal();
-    _transformController.dispose();
-    super.dispose();
-  }
-
-  void _handleDoubleTap() {
-    final scale = _transformController.value.getMaxScaleOnAxis();
-    if (scale > 1.05) {
-      _transformController.value = Matrix4.identity();
-      setState(() => _isZoomedLocal = false);
-      widget.onZoomChanged(false);
-    } else {
-      const targetScale = 2.5;
-      final focal = _doubleTapDetails?.localPosition;
-      final Matrix4 matrix;
-      if (focal != null) {
-        final tx = -focal.dx * (targetScale - 1.0);
-        final ty = -focal.dy * (targetScale - 1.0);
-        matrix = Matrix4.identity()
-          ..translateByDouble(tx, ty, 0, 1)
-          ..scaleByDouble(targetScale, targetScale, 1, 1);
-      } else {
-        matrix = Matrix4.diagonal3Values(targetScale, targetScale, 1.0);
-      }
-      _transformController.value = matrix;
-      setState(() => _isZoomedLocal = true);
-      widget.onZoomChanged(true);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    File? displayFile = _remoteCachedFile;
-    var isFullRes = displayFile != null;
-    if (displayFile == null && widget.paths != null) {
-      final original = widget.paths!.resolveLocal(widget.item.localPath);
-      if (original.existsSync()) {
-        displayFile = original;
-        isFullRes = true;
-      } else {
-        final cached = _cachedOriginalFile(widget.paths!);
-        if (cached != null) {
-          displayFile = cached;
-          isFullRes = true;
-        } else {
-          final thumb = widget.paths!.thumbnailFile(widget.item.id);
-          if (thumb.existsSync()) displayFile = thumb;
-        }
-      }
-    }
-
-    if (isFullRes) _displayedOriginal = displayFile;
-    return GestureDetector(
-      onTap: widget.onTap,
-      onDoubleTapDown: (details) => _doubleTapDetails = details,
-      onDoubleTap: _handleDoubleTap,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          InteractiveViewer(
-            transformationController: _transformController,
-            panEnabled: _isZoomedLocal,
-            minScale: 1.0,
-            maxScale: 5.0,
-            onInteractionEnd: (_) {
-              final scale = _transformController.value.getMaxScaleOnAxis();
-              final zoomed = scale > 1.05;
-              if (zoomed != _isZoomedLocal) {
-                setState(() => _isZoomedLocal = zoomed);
-              }
-              widget.onZoomChanged(zoomed);
-            },
-            child: Center(
-              child: displayFile != null
-                  ? Image.file(
-                      displayFile,
-                      key: ValueKey(
-                        '${widget.item.id}_${isFullRes ? 'hd' : 'thumb'}',
-                      ),
-                      fit: BoxFit.contain,
-                      gaplessPlayback: true,
-                      filterQuality: isFullRes
-                          ? FilterQuality.high
-                          : FilterQuality.low,
-                      errorBuilder: (_, _, _) => const Icon(
-                        Icons.broken_image_outlined,
-                        size: 56,
-                        color: Colors.white54,
-                      ),
-                    )
-                  : const Icon(
-                      Icons.image_not_supported_outlined,
-                      size: 56,
-                      color: Colors.white54,
-                    ),
-            ),
-          ),
-          if (_downloadingRemote)
-            Positioned(
-              bottom: 100,
-              left: 0,
-              right: 0,
-              child: Center(
-                child: Chip(
-                  avatar: SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      value: _downloadProgress,
-                    ),
-                  ),
-                  label: Text(
-                    _downloadProgress != null
-                        ? 'Loading full-res… ${(_downloadProgress! * 100).round()}%'
-                        : 'Loading full-res original…',
-                  ),
-                ),
-              ),
-            ),
-        ],
       ),
     );
   }

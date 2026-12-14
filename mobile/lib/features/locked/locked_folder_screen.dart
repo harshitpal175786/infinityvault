@@ -233,10 +233,11 @@ class _LockedFolderScreenState extends ConsumerState<LockedFolderScreen> {
                   children: [
                     MediaTile(
                       item: item,
-                      onTap: () {
+                      onOpen: (preview) {
                         Navigator.of(context, rootNavigator: true).push(
                           MaterialPageRoute<void>(
                             builder: (_) => MediaViewerScreen(
+                              initialPreview: preview,
                               initialItems: _items,
                               initialIndex: index,
                             ),

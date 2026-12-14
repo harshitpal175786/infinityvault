@@ -263,13 +263,14 @@ class _CollectionViewScreenState extends ConsumerState<CollectionViewScreen> {
                   item: item,
                   selected: isSelected,
                   onLongPress: () => _toggleSelection(item.id),
-                  onTap: () {
+                  onOpen: (preview) {
                     if (selecting) {
                       _toggleSelection(item.id);
                     } else {
                       Navigator.of(context, rootNavigator: true).push(
                         MaterialPageRoute<void>(
                           builder: (_) => MediaViewerScreen(
+                            initialPreview: preview,
                             initialItems: items,
                             initialIndex: index,
                           ),

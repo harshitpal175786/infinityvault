@@ -103,6 +103,7 @@ class _FakeWidgetTelegramGateway implements TelegramGateway {
   Future<File> downloadMediaFromSavedMessages({
     required int messageId,
     required File destinationFile,
+    TelegramDownloadPriority? priority,
     TelegramProgressCallback? onProgress,
   }) => throw UnimplementedError();
 

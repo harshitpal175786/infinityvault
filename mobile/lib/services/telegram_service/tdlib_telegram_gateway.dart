@@ -609,6 +609,7 @@ class TdlibTelegramGateway implements TelegramGateway {
   Future<io.File> downloadMediaFromSavedMessages({
     required int messageId,
     required io.File destinationFile,
+    TelegramDownloadPriority? priority,
     TelegramProgressCallback? onProgress,
   }) async {
     final chatId = await _ensureSavedMessagesChatId();
@@ -632,6 +633,7 @@ class TdlibTelegramGateway implements TelegramGateway {
         client: client,
         tdFile: tdFile,
         destinationFile: destinationFile,
+        livePriority: priority,
         onProgress: onProgress,
         timeout: const Duration(minutes: 15),
       );
@@ -677,7 +679,7 @@ class TdlibTelegramGateway implements TelegramGateway {
           client: client,
           tdFile: previewTdFile,
           destinationFile: destinationThumbFile,
-          priority: 32,
+          priority: 20,
           timeout: const Duration(seconds: 30),
         );
         return TelegramThumbnailFetchResult(
@@ -724,6 +726,7 @@ class TdlibTelegramGateway implements TelegramGateway {
     required io.File destinationFile,
     TelegramProgressCallback? onProgress,
     int priority = 32,
+    TelegramDownloadPriority? livePriority,
     Duration timeout = const Duration(minutes: 15),
   }) async {
     final tdFileId = _asInt(tdFile['id']);
@@ -759,15 +762,18 @@ class TdlibTelegramGateway implements TelegramGateway {
       }
     });
 
+    Map<String, dynamic> request() => {
+      '@type': 'downloadFile',
+      'file_id': tdFileId,
+      'priority': livePriority?.value ?? priority,
+      'offset': 0,
+      'limit': 0,
+      'synchronous': false,
+    };
+    void promote() => client.send(request());
+    livePriority?.addListener(promote);
     try {
-      final initial = await client.invoke({
-        '@type': 'downloadFile',
-        'file_id': tdFileId,
-        'priority': priority,
-        'offset': 0,
-        'limit': 0,
-        'synchronous': false,
-      });
+      final initial = await client.invoke(request());
       final initLocal = _asMap(initial['local']);
       final initDone = initLocal?['is_downloading_completed'] == true;
       final initPath = _asString(initLocal?['path']);
@@ -785,6 +791,7 @@ class TdlibTelegramGateway implements TelegramGateway {
       );
       return await _atomicCopyFile(io.File(sourcePath), destinationFile);
     } finally {
+      livePriority?.removeListener(promote);
       await sub.cancel();
     }
   }
@@ -862,17 +869,21 @@ class TdlibTelegramGateway implements TelegramGateway {
     }
   }
 
+  static int _copyId = 0;
+
   Future<io.File> _atomicCopyFile(
     io.File source,
     io.File destinationFile,
   ) async {
     await destinationFile.parent.create(recursive: true);
-    final partFile = io.File('${destinationFile.path}.part');
-    if (partFile.existsSync()) {
-      await partFile.delete();
+    final partFile = io.File('${destinationFile.path}.${_copyId++}.part');
+    try {
+      await source.copy(partFile.path);
+      return await partFile.rename(destinationFile.path);
+    } on io.FileSystemException {
+      if (await partFile.exists()) await partFile.delete();
+      rethrow;
     }
-    await source.copy(partFile.path);
-    return partFile.rename(destinationFile.path);
   }
 
   Map<String, dynamic>? _extractFileFromMessageMap(

@@ -10,6 +10,7 @@ import 'package:infinityvault/core/database/repositories/media_repository.dart';
 import 'package:infinityvault/core/logging/app_logger.dart';
 import 'package:infinityvault/core/security/secure_vault.dart';
 import 'package:infinityvault/core/storage/storage_paths.dart';
+import 'package:infinityvault/core/utilities/hash_utils.dart';
 import 'package:infinityvault/features/locked/locked_folder_screen.dart';
 import 'package:infinityvault/features/media_viewer/photo_editor_screen.dart';
 import 'package:infinityvault/services/media_service/exif_service.dart';
@@ -66,6 +67,7 @@ class _NoopTelegramGateway implements TelegramGateway {
   Future<File> downloadMediaFromSavedMessages({
     required int messageId,
     required File destinationFile,
+    TelegramDownloadPriority? priority,
     TelegramProgressCallback? onProgress,
   }) async => destinationFile;
 
@@ -358,6 +360,7 @@ void main() {
         return res.item;
       }))!;
 
+      final originalHash = HashUtils.sha256Bytes(file.readAsBytesSync());
       MediaItem? savedCopy;
       await tester.pumpWidget(
         ProviderScope(
@@ -393,7 +396,18 @@ void main() {
       await tester.tap(find.text('Open Editor'));
       await tester.pumpAndSettle();
 
+      await tester.tap(find.byTooltip('Rotate left'));
+      await tester.pump();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(savedCopy, isNull);
+      expect(HashUtils.sha256Bytes(file.readAsBytesSync()), originalHash);
+      await tester.tap(find.text('Open Editor'));
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Rotate right'));
+      await tester.tap(find.byTooltip('Flip horizontal'));
+      tester.widget<Slider>(find.byType(Slider).first).onChanged!(.1);
+      tester.widget<Slider>(find.byType(Slider).last).onChanged!(1.2);
       await tester.pump();
       await tester.tap(find.text('1:1'));
       await tester.pump();
@@ -418,6 +432,13 @@ void main() {
         fail('Expected savedCopy != null. Visible texts: $texts');
       }
       expect(savedCopy!.originalName, 'edit_me_edited.jpg');
+      expect(savedCopy!.id, isNot(imported.id));
+      final result = img.decodeJpg(
+        storagePaths.resolveLocal(savedCopy!.localPath).readAsBytesSync(),
+      )!;
+      expect((result.width, result.height), (100, 100));
+      expect(result.getPixel(50, 50).r, closeTo(240, 5));
+      expect(HashUtils.sha256Bytes(file.readAsBytesSync()), originalHash);
       expect(file.existsSync(), isTrue);
 
       await tester.pumpWidget(const SizedBox.shrink());

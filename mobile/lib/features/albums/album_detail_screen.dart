@@ -125,13 +125,14 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                   item: item,
                   selected: _selectedIds.contains(item.id),
                   onLongPress: () => _toggleSelection(item.id),
-                  onTap: () {
+                  onOpen: (preview) {
                     if (selecting) {
                       _toggleSelection(item.id);
                     } else {
                       Navigator.of(context, rootNavigator: true).push(
                         MaterialPageRoute<void>(
                           builder: (_) => MediaViewerScreen(
+                            initialPreview: preview,
                             initialItems: items,
                             initialIndex: index,
                           ),
