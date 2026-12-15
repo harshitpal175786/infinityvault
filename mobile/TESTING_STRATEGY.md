@@ -26,6 +26,10 @@ python3 tool/android_qa.py --device <serial> phase3_gallery_test.dart
 
 The wrapper prepares a fresh project, sets both Android identifiers to `dev.infinityvault.infinityvault.uxqa`, preserves the Kotlin entry point and passes `--no-uninstall`. Omit the filename to run all suites. The QA package remains installed. Keep personal accounts and real media out of it. Verify the regular package and its first-install timestamp before and after any test on hardware.
 
+### Phase 8 profiling and release
+
+See the [Phase 8 QA report](PHASE_8_QA.md) for the 10,000-item SQLite benchmark, device fixture and packaging steps. Run `python3 tool/android_qa.py --device SERIAL --photo-profile` after the integration suites. It installs the synthetic viewer fixture under the QA ID, opens 20 photos and checks original hashes and adjacent prefetch behavior. Use a full JDK 21 for release lint. The release task builds unsigned artifacts if the upload key is absent.
+
 ## 2. Test Layers & Tooling
 
 ### A. Database & Repository Tests (`test/database/`)

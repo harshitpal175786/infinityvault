@@ -844,8 +844,9 @@ class IntegrityAndBackupService {
           final media = link['media_id'];
           if (person is! String ||
               media is! String ||
-              !existingIds.contains(media))
+              !existingIds.contains(media)) {
             continue;
+          }
           await _db.customStatement(
             '''
             INSERT OR IGNORE INTO media_people(person_id, media_id)

@@ -85,7 +85,7 @@ class OrganizationRepository {
     var count = 0;
     void finish() {
       if (first != null && first != last) {
-        result.add(TripGroup(first!, last!, count));
+        result.add(TripGroup(first, last!, count));
       }
     }
 

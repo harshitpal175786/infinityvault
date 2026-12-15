@@ -209,6 +209,42 @@ class MediaRepository {
     return created;
   }
 
+  /// One transaction and one Drift invalidation for a whole grid selection.
+  Future<int> updateSelection(
+    Iterable<String> ids, {
+    bool? favorite,
+    bool? archived,
+    bool? trashed,
+  }) async {
+    if (favorite == null && archived == null && trashed == null) return 0;
+    final selected = ids.toSet().toList();
+    final now = DateTime.now().toUtc().toIso8601String();
+    final changes = MediaItemsCompanion(
+      isFavorite: favorite == null ? const Value.absent() : Value(favorite),
+      isArchived: archived == null ? const Value.absent() : Value(archived),
+      trashedAt: trashed == null
+          ? const Value.absent()
+          : Value(trashed ? now : null),
+      updatedAt: Value(now),
+    );
+    return _db.transaction(() async {
+      var affected = 0;
+      // Leave room for the update values on SQLite builds with 999 variables.
+      for (var i = 0; i < selected.length; i += 500) {
+        final chunk = selected.skip(i).take(500);
+        affected +=
+            await (_db.update(_db.mediaItems)..where(
+                  (t) =>
+                      t.clientId.equals(AppDatabase.ownerClientId) &
+                      t.id.isIn(chunk),
+                ))
+                .write(changes);
+      }
+      if (affected > 0) await _db.incrementBackupChangeCount(affected);
+      return affected;
+    });
+  }
+
   Future<MediaItem?> updateMedia(
     String id, {
     bool? isFavorite,
@@ -536,12 +572,9 @@ class MediaRepository {
     if (cursor != null && cursor.isNotEmpty) {
       final decoded = _decodeCursor(cursor);
       final op = ascending ? '>' : '<';
-      clauses.add('($timeColumn $op ? OR ($timeColumn = ? AND m.id $op ?))');
+      // Seek directly to the tuple instead of filtering every preceding row.
+      clauses.add('($timeColumn, m.id) $op (?, ?)');
       vars.addAll([
-        if (largest)
-          Variable.withInt(int.parse(decoded.$1))
-        else
-          Variable.withString(decoded.$1),
         if (largest)
           Variable.withInt(int.parse(decoded.$1))
         else

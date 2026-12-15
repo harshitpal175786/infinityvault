@@ -9,7 +9,9 @@ import 'package:infinityvault/core/database/app_database.dart';
 import 'package:infinityvault/core/database/repositories/media_repository.dart';
 import 'package:infinityvault/core/logging/app_logger.dart';
 import 'package:infinityvault/core/security/secure_vault.dart';
+import 'package:infinityvault/core/storage/cache_manager.dart';
 import 'package:infinityvault/core/storage/storage_paths.dart';
+import 'package:infinityvault/features/organization/places_screen.dart';
 import 'package:infinityvault/core/utilities/hash_utils.dart';
 import 'package:infinityvault/features/locked/locked_folder_screen.dart';
 import 'package:infinityvault/features/media_viewer/photo_editor_screen.dart';
@@ -287,6 +289,92 @@ void main() {
       expect(freed, 600);
       expect(oldFile.existsSync(), isFalse);
       expect(newFile.existsSync(), isTrue);
+    },
+  );
+
+  test('cache cleanup skips active files, changed files, links and partial downloads', () async {
+    final cache = TelegramMediaCache(storagePaths, _NoopTelegramGateway());
+    addTearDown(cache.dispose);
+    final manager = VaultCacheManager(storagePaths, db, cache);
+    final original = _writeJpg(externalDir, 'camera.jpg', r: 123);
+    final media = (await mediaService.registerDeviceFile(
+      original,
+      mediaType: 'photo',
+      mimeType: 'image/jpeg',
+      triggerBackgroundWorkers: false,
+    )).item;
+    File file(String id) =>
+        storagePaths.telegramCacheFile(id, '.jpg')..writeAsBytesSync([1, 2, 3]);
+    final active = file(media.id);
+    final stale = file('changed');
+    final disposable = file('unused');
+    final partial = storagePaths.telegramCacheFile('loading', '.part')
+      ..writeAsBytesSync([1]);
+    final link = Link(storagePaths.telegramCacheFile('alias', '.jpg').path)
+      ..createSync(original.path);
+    final reviewed = (await manager.scan()).firstWhere(
+      (s) => s.kind == CacheKind.originals,
+    );
+    expect(reviewed.reclaimable, 9);
+    final release = cache.protectOriginal(media);
+    addTearDown(release);
+    await stale.writeAsBytes([4, 5, 6, 7]);
+    expect(await manager.clear(reviewed), 3);
+    expect(await disposable.exists(), isFalse);
+    for (final keep in [active, stale, partial, original, link]) {
+      expect(await keep.exists(), isTrue);
+    }
+    expect(await manager.clear(reviewed), 0);
+  });
+
+  testWidgets(
+    'Places loads offline map data and zooms around a visible group',
+    (tester) async {
+      await mediaRepo.createMedia(
+        originalName: 'map.jpg',
+        mediaType: 'photo',
+        mimeType: 'image/jpeg',
+        sizeBytes: 12,
+        captureTime: '2025-12-01T12:00:00Z',
+        captureSource: 'test',
+        localPath: 'uploads/map.jpg',
+        latitude: 28.6139,
+        longitude: 77.209,
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDatabaseProvider.overrideWith((_) async => db),
+            secureKeyStoreProvider.overrideWithValue(InMemorySecureKeyStore()),
+          ],
+          child: const MaterialApp(home: PlacesScreen()),
+        ),
+      );
+      for (
+        var i = 0;
+        i < 50 && find.byTooltip('Center and zoom').evaluate().isEmpty;
+        i++
+      ) {
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+      }
+      expect(find.byTooltip('Center and zoom'), findsOneWidget);
+      await tester.pumpAndSettle();
+      double scale() => tester
+          .widget<InteractiveViewer>(find.byType(InteractiveViewer))
+          .transformationController!
+          .value
+          .getMaxScaleOnAxis();
+      expect(scale(), 1);
+      await tester.tap(find.byTooltip('Center and zoom'));
+      await tester.pumpAndSettle();
+      expect(scale(), 4);
+      await tester.tap(find.byTooltip('Reset map'));
+      await tester.pumpAndSettle();
+      expect(scale(), 1);
+      await tester.pumpWidget(const SizedBox.shrink());
     },
   );
 

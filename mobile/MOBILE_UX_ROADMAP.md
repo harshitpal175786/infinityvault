@@ -1,6 +1,6 @@
 # InfinityVault Android · Google Photos experience roadmap
 
-**Status** — UX 1 and UX 2 checks passed. UX 3 is implemented with device verification pending. UX 4–7 have implementation checkpoints awaiting verification. See the [combined UX 3–7 checklist](ANDROID_TEST_BACKLOG.md). The [UX 2 checkpoint](https://github.com/harshitpal175786/infinityvault/commit/f70bd1a) includes the startup and scrubber fixes.
+**Status** — UX 1 and UX 2 checks passed. UX 3 is implemented with device verification pending. UX 8 verification is in progress. See the [Phase 8 QA report](PHASE_8_QA.md) for the tested scope and release limitations. See the [combined UX 3–7 checklist](ANDROID_TEST_BACKLOG.md). The [UX 2 checkpoint](https://github.com/harshitpal175786/infinityvault/commit/f70bd1a) includes the startup and scrubber fixes.
 
 This is the execution order for upcoming mobile work. UX numbers are separate from the original migration phases. Video work moves to UX 4, discovery to UX 5 and 7, utilities to UX 6, and release to UX 8. Keep InfinityVault branding, Flutter, Drift, Riverpod and Telegram Saved Messages. Leave the web and Python projects unchanged.
 
@@ -9,11 +9,11 @@ This is the execution order for upcoming mobile work. UX numbers are separate fr
 | UX 1 | Photos, Collections and Search are one tap away | Passed |
 | UX 2 | Fast scrolling and reliable multi-select | Passed |
 | UX 3 | Immediate photo preview with full detail on zoom | Local checks passed, Android verification pending |
-| UX 4 | Earlier video playback and responsive seeking | Implementation started, untested |
-| UX 5 | Easier discovery across albums, dates, folders and text | Implemented, untested |
-| UX 6 | Clear backup status, safe cleanup and recovery | Implemented, untested |
-| UX 7 | Offline Places, manual People and smart organization | Implemented, untested |
-| UX 8 | Verified Android release | Planned |
+| UX 4 | Earlier video playback and responsive seeking | Compiled, device playback pending |
+| UX 5 | Easier discovery across albums, dates, folders and text | Local checks passed, device verification pending |
+| UX 6 | Clear backup status, safe cleanup and recovery | Local checks passed, device verification pending |
+| UX 7 | Offline Places, manual People and smart organization | Local checks passed, device verification pending |
+| UX 8 | Verified Android release | In progress |
 
 ## Feature coverage
 
@@ -28,8 +28,8 @@ The current state describes the starting code. Each phase includes verification 
 | Progressive video playback | Pending | UX 4 tests partial downloads and seeking before the full file arrives. |
 | Video proxy generation | Pending | UX 4 generates 720p previews and supports switching to the original. |
 | Advanced memory optimization | Pending | UX 2 tunes grid decoding and cache limits. UX 3 releases unused viewer images. |
-| Manual People tags | Implemented, untested | UX 7 links names to items manually. Face recognition is deferred. |
-| Explore and offline map | Implemented, untested | UX 5 adds Explore inside Collections. UX 7 adds an offline Places map. |
+| Manual People tags | Local checks passed, device verification pending | UX 7 links names to items manually. Face recognition is deferred. |
+| Explore and offline map | Local checks passed, device verification pending | UX 5 adds Explore inside Collections. UX 7 adds an offline Places map. |
 | Advanced cache manager | Pending | UX 6 adds live storage totals and selective cleanup in Utilities. |
 
 ## UX 1 · Navigation and visual foundation

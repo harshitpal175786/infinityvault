@@ -189,8 +189,9 @@ class _PagedMediaGridState extends ConsumerState<PagedMediaGrid> {
                   }
                 },
               );
-              if (widget.filter.collection != SmartCollection.largest)
+              if (widget.filter.collection != SmartCollection.largest) {
                 return tile;
+              }
               final bytes = item.sizeBytes;
               final label = bytes < 1048576
                   ? '${(bytes / 1024).ceil()} KiB'

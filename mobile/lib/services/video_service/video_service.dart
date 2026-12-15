@@ -46,13 +46,16 @@ class VideoRangeSession {
 
   static Future<Uint8List?> _read(MethodCall call) async {
     if (call.method != 'read') throw MissingPluginException();
-    final session = _active[call.argument<String>('id')];
-    final offset = call.argument<int>('offset');
+    final args = call.arguments;
+    if (args is! Map) return null;
+    final session = _active[args['id']];
+    final offset = args['offset'];
     if (session == null ||
-        offset == null ||
+        offset is! int ||
         offset < 0 ||
-        offset >= session._source.length)
+        offset >= session._source.length) {
       return null;
+    }
     final generation = ++session._generation;
     final count = min(1024 * 1024, session._source.length - offset);
     final bytes = await session._source.read(offset, count);

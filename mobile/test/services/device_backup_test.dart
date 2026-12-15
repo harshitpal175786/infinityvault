@@ -314,6 +314,13 @@ void main() {
         await tester.tap(find.text('Camera'));
         await tester.pumpAndSettle();
 
+        // Resolve Riverpod dependencies on the widget clock before real file I/O.
+        final scope = ProviderScope.containerOf(
+          tester.element(find.byType(DeviceBackupScreen)),
+        );
+        final session = scope.read(backupSessionProvider.future);
+        await tester.pumpAndSettle();
+        await session;
         final backupBtn = find.text('Back Up Previous & New Files Now');
         await tester.scrollUntilVisible(backupBtn, 200);
         await tester.runAsync(() async {

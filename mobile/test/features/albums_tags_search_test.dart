@@ -185,6 +185,11 @@ void main() {
     expect(find.text('No Favorites'), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
+    // Let the confirmation snackbar leave before tapping the bottom row.
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Trip'));
+    await tester.pumpAndSettle();
     await tap('Trip');
     expect(find.text('Album is empty'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -275,6 +280,11 @@ void main() {
       expect(find.text('Summer Trip'), findsOneWidget);
       expect(find.text('2 items'), findsOneWidget);
 
+      // Let the confirmation snackbar leave before tapping the bottom row.
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Summer Trip'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Summer Trip'));
       await tester.pumpAndSettle();
       expect(find.byType(MediaTile), findsNWidgets(2));
@@ -287,6 +297,8 @@ void main() {
 
       // Go back to Albums list, rename, then delete album (media remains in DB).
       await tester.tap(find.byIcon(Icons.arrow_back));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
       await tester.tap(find.byIcon(Icons.more_vert).last);
       await tester.pumpAndSettle();
@@ -354,14 +366,17 @@ void main() {
     await tester.pumpAndSettle();
 
     // Filter by query + Favorites + Has GPS + Camera.
-    await tester.enterText(find.byType(TextField), 'pavilion');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Search your library'),
+      'pavilion',
+    );
     await tester.ensureVisible(find.text('Favorites'));
     await tester.tap(find.text('Favorites'));
     await tester.pump();
     await tester.ensureVisible(find.text('Has GPS'));
     await tester.tap(find.text('Has GPS'));
     await tester.pump();
-    await tester.tap(find.byIcon(Icons.search));
+    await tester.tap(find.byTooltip('Run search'));
     await tester.pumpAndSettle();
 
     expect(find.byType(MediaTile), findsOneWidget);

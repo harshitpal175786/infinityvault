@@ -268,8 +268,9 @@ class _VideoPlayerSurfaceState extends ConsumerState<VideoPlayerSurface> {
         if (restore.isPlaying && current()) await player.play();
       }
       if (!current()) return;
-      if (player.stateListenable.value.failed)
+      if (player.stateListenable.value.failed) {
         throw StateError('Player unavailable');
+      }
       _lastGood = player.stateListenable.value;
       _controller = player;
       _session = session;
@@ -324,8 +325,9 @@ class _VideoPlayerSurfaceState extends ConsumerState<VideoPlayerSurface> {
         ),
       );
     } finally {
-      if (mounted && widget.item.id == item.id)
+      if (mounted && widget.item.id == item.id) {
         setState(() => _creating = false);
+      }
     }
   }
 

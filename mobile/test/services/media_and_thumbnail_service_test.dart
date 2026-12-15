@@ -143,6 +143,36 @@ void main() {
     );
   });
 
+  test('startup pages through remote placeholders and repairs a returning original', () async {
+    await db.customStatement("""
+      WITH RECURSIVE series(i) AS (
+        VALUES(1) UNION ALL SELECT i+1 FROM series WHERE i<513
+      )
+      INSERT INTO media_items (id,original_name,media_type,mime_type,size_bytes,
+        capture_time,capture_source,local_path,telegram_message_id,upload_status,
+        file_state,created_at,updated_at)
+      SELECT 'id'||i, i||'.jpg','photo','image/jpeg',1,
+        '2025-01-01','fixture','id'||i||'.jpg',i,'backed_up',
+        'remote_only','2025-01-01','2025-01-01'
+      FROM series
+    """);
+    final camera = File(p.join(tempRoot.path, 'returned.jpg'))
+      ..writeAsBytesSync([1]);
+    await db.customStatement(
+      "UPDATE media_items SET id = 'z', local_path = ?, file_state = 'missing' WHERE id = 'id1'",
+      [camera.path],
+    );
+    final cached = paths.telegramCacheFile('id2', '.jpg')
+      ..writeAsBytesSync([2]);
+    final stats = await FileReconciler(db, paths).reconcile();
+    expect(stats.ok, 512);
+    expect(stats.restored, 1);
+    expect((await mediaRepo.getMedia('z'))!.fileState, 'present');
+    expect((await mediaRepo.getMedia('id2'))!.fileState, 'remote_only');
+    expect(await cached.exists(), isTrue);
+    expect(await camera.exists(), isTrue);
+  });
+
   test('reconciles absolute and missing file paths on boot', () async {
     final file = File(p.join(paths.uploadsDir.path, 'relocated.jpg'))
       ..writeAsBytesSync([1, 2, 3, 4]);

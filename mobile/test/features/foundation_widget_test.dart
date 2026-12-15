@@ -88,6 +88,18 @@ void main() {
         200,
       );
       await tester.tap(find.text('Utilities & Diagnostics'));
+      // The cache manager reads real directories outside the fake clock.
+      for (
+        var i = 0;
+        i < 50 && find.text('Downloaded originals').evaluate().isEmpty;
+        i++
+      ) {
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+      }
+      expect(find.text('Downloaded originals'), findsOneWidget);
       await tester.pumpAndSettle();
       expect(find.text('Storage on this device'), findsOneWidget);
 

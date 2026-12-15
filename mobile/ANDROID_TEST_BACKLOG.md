@@ -1,17 +1,17 @@
-# Combined UX 3–7 verification when a phone is available
+# Combined UX 3–8 Android verification
 
-These checks are pending. Keep the real app installed. Use a separate QA application ID and namespace with synthetic media and isolated storage. See [device QA isolation](TESTING_STRATEGY.md). Never clear the regular app or run destructive recovery tests against a personal account.
+See the [Phase 8 QA report](PHASE_8_QA.md) for completed runs. Unchecked lines can contain several checks and stay open until all of them pass. Keep the real app installed. Use a separate QA application ID and namespace with synthetic media and isolated storage. See [device QA isolation](TESTING_STRATEGY.md). Never clear the regular app or run destructive recovery tests against a personal account.
 
-## Run together on the Phase 7 checkout
+## Run together on the Phase 8 checkout
 
 - [ ] Record the commit, Android version, device, ABI and build type. Keep one isolated QA package for all five phases. Start with a pre-upgrade QA database containing both indexed and unindexed screenshots. Also cover a fresh install.
-- [ ] From mobile, run formatting checks, strict Flutter analysis, the full unit and widget suite and the ARM64 debug build. Run the five existing integration suites against the isolated QA package. Record failures separately from device findings. UX 4–7 have never been built or tested together.
+- [ ] From mobile, run formatting checks, strict Flutter analysis, the full unit and widget suite and the ARM64 debug build. Run the five existing integration suites against the isolated QA package. Record failures separately from device findings.
 - [ ] Open a photo and video from Collections and filtered Search, return to the previous grid position, switch tabs and repeat offline. Check startup after force-stop, during backup and after an interrupted download. Record profile measurements separately from debug checks.
 - [ ] Keep the regular app update until after the QA checks below. Do not clear user storage. Use approved test media for live Telegram transfers.
 
 ## UX 3 · Photo viewer
 
-Local verification at [a235189](https://github.com/harshitpal175786/infinityvault/commit/a235189) passed strict analysis and 64 tests. The ARM64 debug APK built. A profile APK installed under the QA package, but the connection dropped before usable measurements came back. The regular app has not received this update.
+Local verification at [a235189](https://github.com/harshitpal175786/infinityvault/commit/a235189) passed strict analysis and 64 tests. The ARM64 debug APK built. A profile APK installed under the QA package, but the connection dropped before usable measurements came back. The regular app has not received this update. Run the isolated profile with `python3 tool/android_qa.py --device SERIAL --photo-profile`.
 
 - [ ] Run `tool/photo_profile.dart` in the QA profile build. Capture all 20 IVPHOTO opens and the final result. Separate first renders from screen-sized renders, cold from warm, and local files from cached and simulated downloads. Check hashes and both prefetch policies. The fixture uses a synthetic 100 ms delay.
 - [ ] Exercise real gallery taps, fast swipes, reverse direction, pinch, double-tap, swipe down and the details sheet. Verify no stale image or blank transition. Check large portrait, landscape and rotated originals, uppercase extensions, unavailable files, low storage and offline retry.

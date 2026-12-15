@@ -99,6 +99,12 @@ class AppDatabase extends _$AppDatabase {
       await customStatement(
         'CREATE INDEX IF NOT EXISTS media_items_size_order ON media_items(client_id, size_bytes DESC, id DESC)',
       );
+      // Match both parts of the gallery cursor, including equal timestamps.
+      await customStatement('''
+        CREATE INDEX IF NOT EXISTS media_items_visible_timeline
+        ON media_items(client_id, capture_time DESC, id DESC)
+        WHERE is_archived = 0 AND trashed_at IS NULL
+      ''');
       // Manual labels belong to whole media items and require no face records.
       await customStatement('''
         CREATE TABLE IF NOT EXISTS media_people (

@@ -57,7 +57,7 @@ final _totals = StreamProvider.autoDispose<List<CacheSummary>>((ref) async* {
   Timer? timer;
   ref.onDispose(() {
     timer?.cancel();
-    if (pending != null && !pending!.isCompleted) pending!.complete();
+    if (pending != null && !pending.isCompleted) pending.complete();
   });
   while (ref.mounted) {
     yield await manager.scan();

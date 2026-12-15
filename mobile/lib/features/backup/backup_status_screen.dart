@@ -55,7 +55,7 @@ final backupStatusProvider = StreamProvider.autoDispose<BackupStatus>((
   Timer? timer;
   ref.onDispose(() {
     timer?.cancel();
-    if (pending != null && !pending!.isCompleted) pending!.complete();
+    if (pending != null && !pending.isCompleted) pending.complete();
   });
   while (ref.mounted) {
     final settings = await folders.loadSettings();

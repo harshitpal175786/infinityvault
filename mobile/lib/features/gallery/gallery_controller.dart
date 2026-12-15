@@ -81,6 +81,9 @@ class GalleryImportOutcome {
 class GalleryController extends AsyncNotifier<GalleryState> {
   static int pageSize = 90;
   StreamSubscription<List<MediaItem>>? _dbWatchSub;
+  int _navigation = 0;
+  Future<void>? _refreshing;
+  bool _refreshRequested = false;
 
   @override
   Future<GalleryState> build() async {
@@ -154,10 +157,18 @@ class GalleryController extends AsyncNotifier<GalleryState> {
     final page = await repo.listMediaPage(filter, limit: pageSize);
     final lockedService = await ref.read(lockedFolderServiceProvider.future);
     final lockedIds = await lockedService.loadLockedIds();
-    final buckets = await repo.timelineDateBuckets(
-      filter: _buildFilter(quickFilter, sortOrder),
-    );
-    final memories = await repo.onThisDayMemories();
+    // A scrub changes the cursor, not the library. Reuse the same date
+    // counts and memories until the filter changes or Drift signals a write.
+    final reuse =
+        base != null &&
+        base.quickFilter == quickFilter &&
+        base.sortOrder == sortOrder;
+    final buckets = reuse
+        ? base.dateBuckets
+        : await repo.timelineDateBuckets(
+            filter: _buildFilter(quickFilter, sortOrder),
+          );
+    final memories = reuse ? base.memories : await repo.onThisDayMemories();
     return (base ?? const GalleryState()).copyWith(
       items: lockedIds.isEmpty
           ? page.items
@@ -174,36 +185,68 @@ class GalleryController extends AsyncNotifier<GalleryState> {
     );
   }
 
-  Future<void> refresh() async {
+  Future<void> refresh() {
+    _refreshRequested = true;
+    return _refreshing ??= _drainRefreshes().whenComplete(
+      () => _refreshing = null,
+    );
+  }
+
+  Future<void> _drainRefreshes() async {
+    while (ref.mounted && _refreshRequested) {
+      _refreshRequested = false;
+      await _refreshWindow();
+    }
+  }
+
+  Future<void> _refreshWindow() async {
+    final revision = _navigation;
     final current = state.value ?? const GalleryState();
     final repo = await ref.read(mediaRepositoryProvider.future);
     final loadedCount = current.items.length > pageSize
         ? current.items.length
         : pageSize;
-    final page = await repo.listMediaPage(
-      _buildFilter(
-        current.quickFilter,
-        current.sortOrder,
-        jumpYearMonth: current.activeJumpYearMonth,
-      ),
-      limit: loadedCount,
+    final filter = _buildFilter(
+      current.quickFilter,
+      current.sortOrder,
+      jumpYearMonth: current.activeJumpYearMonth,
     );
+    // The repository caps a page at 500. Preserve the user's full scroll
+    // window after a thumbnail or upload changes farther down the timeline.
+    final items = <MediaItem>[];
+    String? cursor;
+    do {
+      final page = await repo.listMediaPage(
+        filter,
+        cursor: cursor,
+        limit: loadedCount - items.length,
+      );
+      if (!ref.mounted || revision != _navigation) return;
+      items.addAll(page.items);
+      cursor = page.nextCursor;
+    } while (cursor != null && items.length < loadedCount);
     final lockedService = await ref.read(lockedFolderServiceProvider.future);
     final lockedIds = await lockedService.loadLockedIds();
     final buckets = await repo.timelineDateBuckets(
       filter: _buildFilter(current.quickFilter, current.sortOrder),
     );
     final memories = await repo.onThisDayMemories();
+    if (!ref.mounted || revision != _navigation) return;
+    final latest = state.value ?? current;
+    if (latest.items.length > loadedCount) {
+      _refreshRequested = true;
+      return;
+    }
     state = AsyncData(
-      current.copyWith(
+      latest.copyWith(
         items: lockedIds.isEmpty
-            ? page.items
-            : page.items.where((e) => !lockedIds.contains(e.id)).toList(),
+            ? items
+            : items.where((e) => !lockedIds.contains(e.id)).toList(),
         dateBuckets: buckets,
         memories: lockedIds.isEmpty
             ? memories
             : memories.where((e) => !lockedIds.contains(e.id)).toList(),
-        nextCursor: () => page.nextCursor,
+        nextCursor: () => cursor,
         isLoadingMore: false,
       ),
     );
@@ -211,23 +254,29 @@ class GalleryController extends AsyncNotifier<GalleryState> {
 
   Future<void> jumpToMonth(String yearMonth) async {
     final current = state.value ?? const GalleryState();
+    final revision = ++_navigation;
     final next = await _fetchFirstPage(
       quickFilter: current.quickFilter,
       sortOrder: current.sortOrder,
       jumpYearMonth: yearMonth,
       base: current,
     );
+    if (!ref.mounted || revision != _navigation) return;
+    _navigation++;
     state = AsyncData(next);
   }
 
   Future<void> clearJumpToMonth() async {
     final current = state.value ?? const GalleryState();
     if (current.activeJumpYearMonth == null) return;
+    final revision = ++_navigation;
     final next = await _fetchFirstPage(
       quickFilter: current.quickFilter,
       sortOrder: current.sortOrder,
       base: current,
     );
+    if (!ref.mounted || revision != _navigation) return;
+    _navigation++;
     state = AsyncData(next);
   }
 
@@ -283,11 +332,14 @@ class GalleryController extends AsyncNotifier<GalleryState> {
   Future<void> setQuickFilter(GalleryQuickFilter filter) async {
     final current = state.value ?? const GalleryState();
     if (current.quickFilter == filter) return;
+    final revision = ++_navigation;
     final next = await _fetchFirstPage(
       quickFilter: filter,
       sortOrder: current.sortOrder,
       base: current,
     );
+    if (!ref.mounted || revision != _navigation) return;
+    _navigation++;
     state = AsyncData(next);
   }
 
@@ -296,11 +348,14 @@ class GalleryController extends AsyncNotifier<GalleryState> {
     final nextSort = current.sortOrder == MediaSortOrder.newest
         ? MediaSortOrder.oldest
         : MediaSortOrder.newest;
+    final revision = ++_navigation;
     final next = await _fetchFirstPage(
       quickFilter: current.quickFilter,
       sortOrder: nextSort,
       base: current,
     );
+    if (!ref.mounted || revision != _navigation) return;
+    _navigation++;
     state = AsyncData(next);
   }
 

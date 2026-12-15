@@ -434,19 +434,17 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen>
   }) async {
     final repo = await ref.read(mediaRepositoryProvider.future);
     final ids = _selectedIds.toList();
-    for (final id in ids) {
-      await repo.updateMedia(
-        id,
-        isFavorite: favorite,
-        isArchived: archived,
-        trashed: trashed,
-      );
-    }
+    final count = await repo.updateSelection(
+      ids,
+      favorite: favorite,
+      archived: archived,
+      trashed: trashed,
+    );
     if (!mounted) return;
     setState(() => _selectedIds.clear());
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text('$message (${ids.length})')));
+      ..showSnackBar(SnackBar(content: Text('$message ($count)')));
   }
 
   Future<void> _showImportSheet() async {
