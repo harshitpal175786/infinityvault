@@ -25,11 +25,13 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 class MainActivity : FlutterFragmentActivity() {
+    private var videos: VideoBridge? = null
     private val workerExecutor = Executors.newFixedThreadPool(2)
     private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        videos = VideoBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "dev.infinityvault/media_tools"
@@ -188,6 +190,12 @@ class MainActivity : FlutterFragmentActivity() {
 
     companion object {
         private const val BACKUP_NOTIFICATION_ID = 4107
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        videos?.close()
+        videos = null
+        super.cleanUpFlutterEngine(flutterEngine)
     }
 
     override fun onDestroy() {

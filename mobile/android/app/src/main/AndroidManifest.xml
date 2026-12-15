@@ -16,6 +16,10 @@
         android:name="${applicationName}"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher">
+        <provider
+            android:name="dev.infinityvault.infinityvault.VideoRangeProvider"
+            android:authorities="${applicationId}.video"
+            android:exported="false" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

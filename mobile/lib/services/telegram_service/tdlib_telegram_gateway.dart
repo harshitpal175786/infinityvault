@@ -12,7 +12,7 @@ import 'telegram_models.dart';
 /// TDLib-backed [TelegramGateway] running over Android `libtdjson.so` via FFI,
 /// using raw JSON maps via [RawTdRuntime] so TDLib schema drift between
 /// `libtdjson.so` and Dart TL wrappers can never drop or time out responses.
-class TdlibTelegramGateway implements TelegramGateway {
+class TdlibTelegramGateway implements TelegramGateway, TelegramVideoGateway {
   TdlibTelegramGateway(this._logger, {this.onForegroundRequested});
 
   final AppLogger _logger;
@@ -603,6 +603,65 @@ class TdlibTelegramGateway implements TelegramGateway {
         await tempDir.delete(recursive: true);
       }
     }
+  }
+
+  @override
+  Future<TelegramVideoSource> openVideo(int messageId) async {
+    final chatId = await _ensureSavedMessagesChatId();
+    final client = _requireInitializedClient();
+    const timeout = Duration(seconds: 10);
+    final message = await client.invoke({
+      '@type': 'getMessage',
+      'chat_id': chatId,
+      'message_id': messageId,
+    }, timeout: timeout);
+    final file = _extractFileFromMessageMap(message);
+    final id = _asInt(file?['id']);
+    final size = _asInt(file?['size']);
+    if (id <= 0 || size <= 0) {
+      throw const TelegramGatewayException('Video size unavailable');
+    }
+    return TelegramVideoSource(size, (offset, count) async {
+      if (offset < 0 || count <= 0 || offset + count > size) {
+        throw const TelegramGatewayException('Invalid video range');
+      }
+      final result = await client.invoke({
+        '@type': 'downloadFile',
+        'file_id': id,
+        'priority': 32,
+        'offset': offset,
+        'limit': count,
+        'synchronous': true,
+      }, timeout: timeout);
+      final local = _asMap(result['local']);
+      final path = _asString(local?['path']);
+      if (path.isEmpty || _asInt(result['id']) != id) {
+        throw const TelegramGatewayException('No local video range');
+      }
+      // Sparse TDLib files can contain holes. File length alone is not proof
+      // that a requested range has been downloaded.
+      if (local?['is_downloading_completed'] != true) {
+        final prefix = await client.invoke({
+          '@type': 'getFileDownloadedPrefixSize',
+          'file_id': id,
+          'offset': offset,
+        }, timeout: const Duration(seconds: 2));
+        if (_asInt(prefix['size']) < count) {
+          throw const TelegramGatewayException('Video range incomplete');
+        }
+      }
+      final input = await io.File(path).open();
+      try {
+        await input.setPosition(offset);
+        final bytes = await input.read(count);
+        if (bytes.length != count) {
+          throw const TelegramGatewayException('Video range truncated');
+        }
+        return bytes;
+      } finally {
+        await input.close();
+      }
+    });
   }
 
   @override

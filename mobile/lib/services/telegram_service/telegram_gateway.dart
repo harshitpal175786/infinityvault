@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'telegram_models.dart';
 
@@ -53,4 +54,15 @@ abstract interface class TelegramGateway {
   Future<void> deleteSavedMessages(List<int> messageIds);
 
   Future<List<TelegramSavedMessage>> iterSavedMessages({int limit = 200});
+}
+
+/// Optional capability. Gateways without range support use the original file.
+abstract interface class TelegramVideoGateway {
+  Future<TelegramVideoSource> openVideo(int messageId);
+}
+
+class TelegramVideoSource {
+  const TelegramVideoSource(this.length, this.read);
+  final int length;
+  final Future<Uint8List> Function(int offset, int count) read;
 }

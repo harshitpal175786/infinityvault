@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -7,6 +8,8 @@ import 'package:video_player/video_player.dart';
 
 import '../../app/providers/app_providers.dart';
 import '../../core/database/app_database.dart';
+import '../../services/telegram_service/telegram_gateway.dart';
+import '../../services/video_service/video_service.dart';
 
 class VaultVideoState {
   const VaultVideoState({
@@ -15,6 +18,8 @@ class VaultVideoState {
     this.isPlaying = false,
     this.volume = 1.0,
     this.aspectRatio = 16 / 9,
+    this.buffering = false,
+    this.failed = false,
   });
 
   final Duration duration;
@@ -22,6 +27,8 @@ class VaultVideoState {
   final bool isPlaying;
   final double volume;
   final double aspectRatio;
+  final bool buffering;
+  final bool failed;
 }
 
 abstract interface class VaultVideoController {
@@ -37,8 +44,11 @@ abstract interface class VaultVideoController {
 
 class PluginVaultVideoController implements VaultVideoController {
   PluginVaultVideoController(File file)
-    : _controller = VideoPlayerController.file(file),
-      _state = ValueNotifier(const VaultVideoState()) {
+    : this._(VideoPlayerController.file(file));
+  PluginVaultVideoController.stream(Uri uri)
+    : this._(VideoPlayerController.contentUri(uri));
+  PluginVaultVideoController._(this._controller)
+    : _state = ValueNotifier(const VaultVideoState()) {
     _controller.addListener(_sync);
   }
 
@@ -49,6 +59,8 @@ class PluginVaultVideoController implements VaultVideoController {
     final v = _controller.value;
     _state.value = VaultVideoState(
       duration: v.duration,
+      buffering: v.isBuffering,
+      failed: v.hasError,
       position: v.position,
       isPlaying: v.isPlaying,
       volume: v.volume,
@@ -112,101 +124,228 @@ class _VideoPlayerSurfaceState extends ConsumerState<VideoPlayerSurface> {
   bool _initializing = true;
   String? _error;
   bool _playingProxy = false;
+  bool _hasPreview = false;
+  bool _creating = false;
+  File? _original;
+  VideoRangeSession? _session;
+  VoidCallback? _release;
+  int _generation = 0;
+  double? _seekMs;
+  double? _download;
+  String _status = 'Opening video…';
+  VaultVideoState _lastGood = const VaultVideoState();
 
   @override
   void initState() {
     super.initState();
-    _initController();
+    _open();
   }
 
   @override
   void didUpdateWidget(covariant VideoPlayerSurface oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.item.id != widget.item.id ||
-        oldWidget.item.proxyState != widget.item.proxyState) {
-      _disposeController();
-      _initController();
+    if (oldWidget.item.id != widget.item.id) {
+      _creating = false;
+      _hasPreview = false;
+      _open();
     }
   }
 
   @override
   void dispose() {
-    _disposeController();
+    _generation++;
+    _detach();
     super.dispose();
   }
 
-  void _disposeController() {
-    final existing = _controller;
+  void _detach() {
+    final controller = _controller;
+    final session = _session;
     _controller = null;
-    existing?.dispose();
+    _session = null;
+    controller?.stateListenable.removeListener(_onPlayerEvent);
+    if (controller != null) unawaited(controller.dispose());
+    if (session != null) unawaited(session.close());
+    _release?.call();
+    _release = null;
   }
 
-  Future<void> _initController({bool forceOriginal = false}) async {
-    setState(() {
-      _initializing = true;
-      _error = null;
-    });
-
-    final paths = await ref.read(storagePathsProvider.future);
-    final proxyFile = paths.proxyFile(widget.item.id);
-    final originalFile = paths.resolveLocal(widget.item.localPath);
-
-    final useProxy =
-        !forceOriginal &&
-        widget.item.proxyState == 'ready' &&
-        proxyFile.existsSync();
-    var target = useProxy ? proxyFile : originalFile;
-
-    if (!target.existsSync() && widget.item.telegramMessageId != null) {
-      try {
-        final cache = await ref.read(telegramMediaCacheProvider.future);
-        target = await cache.ensureLocalOriginal(widget.item);
-      } catch (_) {}
-    }
-
-    if (!target.existsSync()) {
-      if (!mounted) return;
-      setState(() {
-        _initializing = false;
-        _error = 'Video file is missing from local storage.';
-      });
+  void _onPlayerEvent() {
+    final state = _controller?.stateListenable.value;
+    if (state == null) return;
+    if (!state.failed) {
+      _lastGood = state;
       return;
     }
+    final generation = _generation;
+    // Do not dispose a ChangeNotifier during its notification.
+    scheduleMicrotask(() {
+      if (!mounted || generation != _generation) return;
+      if (_session != null || _playingProxy) {
+        _open(originalOnly: true, restore: _lastGood);
+      } else {
+        _detach();
+        setState(() => _error = 'Playback interrupted.');
+      }
+    });
+  }
 
-    final factory = ref.read(videoControllerFactoryProvider);
-    final controller = factory(target);
-    _controller = controller;
-    _playingProxy = useProxy;
-
+  Future<void> _open({
+    bool originalOnly = false,
+    VaultVideoState? restore,
+  }) async {
+    final generation = ++_generation;
+    final item = widget.item;
+    bool current() => mounted && generation == _generation;
+    _detach();
+    setState(() {
+      _initializing = true;
+      _status = 'Opening video…';
+      _error = null;
+      _download = null;
+      _seekMs = null;
+      _original = null;
+    });
+    VideoRangeSession? session;
+    VaultVideoController? player;
+    var preview = false;
     try {
-      await controller.initialize();
-      if (!mounted) {
-        await controller.dispose();
-        return;
+      final paths = await ref.read(storagePathsProvider.future);
+      if (!current()) return;
+      final cache = await ref.read(telegramMediaCacheProvider.future);
+      if (!current()) return;
+      _release = cache.protectOriginal(item);
+      _original = cache.findCachedOriginal(item);
+      final proxy = paths.proxyFile(item.id);
+      _hasPreview = proxy.existsSync() && proxy.lengthSync() > 0;
+      preview = !originalOnly && _hasPreview;
+      final gateway = ref.read(telegramGatewayProvider);
+      if (!originalOnly &&
+          !preview &&
+          _original == null &&
+          Platform.isAndroid &&
+          item.telegramMessageId != null &&
+          gateway is TelegramVideoGateway) {
+        try {
+          session = await VideoRangeSession.open(
+            gateway as TelegramVideoGateway,
+            item,
+          );
+          if (!current()) return;
+          player = PluginVaultVideoController.stream(session.uri);
+        } catch (_) {
+          await session?.close();
+          session = null;
+        }
       }
+      if (!current()) return;
+      if (player == null) {
+        if (!preview && _original == null && item.telegramMessageId != null) {
+          setState(() => _status = 'Downloading original…');
+          final file = await cache.ensureLocalOriginal(
+            item,
+            onProgress: (bytes, total) {
+              if (current() && total > 0) {
+                setState(() => _download = (bytes / total).clamp(0.0, 1.0));
+              }
+            },
+          );
+          if (!current()) return;
+          _original = file;
+        }
+        final file = preview ? proxy : _original;
+        if (file == null) throw const FileSystemException('Video unavailable');
+        player = ref.read(videoControllerFactoryProvider)(file);
+      }
+      await player.initialize().timeout(const Duration(seconds: 22));
+      if (!current()) return;
+      if (restore != null) {
+        final duration = player.stateListenable.value.duration;
+        await player.setVolume(restore.volume);
+        await player.seekTo(
+          restore.position > duration ? duration : restore.position,
+        );
+        if (restore.isPlaying && current()) await player.play();
+      }
+      if (!current()) return;
+      if (player.stateListenable.value.failed)
+        throw StateError('Player unavailable');
+      _lastGood = player.stateListenable.value;
+      _controller = player;
+      _session = session;
+      player.stateListenable.addListener(_onPlayerEvent);
+      player = null;
+      session = null;
       setState(() {
+        _playingProxy = preview;
         _initializing = false;
       });
-    } catch (error) {
-      if (useProxy && originalFile.existsSync()) {
-        await controller.dispose();
-        _controller = null;
-        await _initController(forceOriginal: true);
+    } catch (_) {
+      if (!current()) return;
+      if (preview || session != null) {
+        await session?.close();
+        session = null;
+        await player?.dispose();
+        player = null;
+        if (current()) await _open(originalOnly: true, restore: restore);
         return;
       }
-      if (!mounted) return;
+      _detach();
       setState(() {
         _initializing = false;
-        _error = 'Could not play video: $error';
+        _error =
+            'Could not open this video. Check your connection or try again.';
       });
+    } finally {
+      await player?.dispose();
+      await session?.close();
+    }
+  }
+
+  Future<void> _createPreview() async {
+    final source = _original;
+    final item = widget.item;
+    if (source == null || _creating) return;
+    final portrait = _controller!.stateListenable.value.aspectRatio < 1;
+    setState(() => _creating = true);
+    try {
+      await ref
+          .read(videoPreviewProvider)
+          .generate(item, source, portrait: portrait);
+      if (!mounted || widget.item.id != item.id) return;
+      setState(() => _hasPreview = true);
+    } catch (_) {
+      if (!mounted || widget.item.id != item.id) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Could not create the preview. The original is unchanged.',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted && widget.item.id == item.id)
+        setState(() => _creating = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     if (_initializing) {
-      return const Center(
-        child: CircularProgressIndicator(color: Colors.white),
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(color: Colors.white, value: _download),
+            const SizedBox(height: 12),
+            Text(
+              _download == null
+                  ? _status
+                  : '$_status ${(_download! * 100).round()}%',
+              style: const TextStyle(color: Colors.white70),
+            ),
+          ],
+        ),
       );
     }
 
@@ -228,6 +367,7 @@ class _VideoPlayerSurfaceState extends ConsumerState<VideoPlayerSurface> {
                 textAlign: TextAlign.center,
                 style: const TextStyle(color: Colors.white70),
               ),
+              TextButton(onPressed: () => _open(), child: const Text('Retry')),
             ],
           ),
         ),
@@ -256,6 +396,11 @@ class _VideoPlayerSurfaceState extends ConsumerState<VideoPlayerSurface> {
                   child: controller.buildView(),
                 ),
               ),
+              if (value.buffering)
+                const SizedBox.square(
+                  dimension: 78,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
               IconButton(
                 iconSize: 60,
                 color: Colors.white.withValues(alpha: 0.9),
@@ -291,7 +436,11 @@ class _VideoPlayerSurfaceState extends ConsumerState<VideoPlayerSurface> {
                       Row(
                         children: [
                           Text(
-                            _formatDuration(value.position),
+                            _formatDuration(
+                              Duration(
+                                milliseconds: _seekMs?.round() ?? positionMs,
+                              ),
+                            ),
                             style: const TextStyle(
                               color: Colors.white,
                               fontSize: 12,
@@ -299,15 +448,20 @@ class _VideoPlayerSurfaceState extends ConsumerState<VideoPlayerSurface> {
                           ),
                           Expanded(
                             child: Slider(
-                              value: durationMs > 0
-                                  ? positionMs.toDouble()
-                                  : 0.0,
+                              value: (_seekMs ?? positionMs.toDouble()).clamp(
+                                0.0,
+                                durationMs.toDouble(),
+                              ),
                               max: durationMs > 0 ? durationMs.toDouble() : 1.0,
                               onChanged: durationMs > 0
-                                  ? (ms) => controller.seekTo(
-                                      Duration(milliseconds: ms.round()),
-                                    )
+                                  ? (ms) => setState(() => _seekMs = ms)
                                   : null,
+                              onChangeEnd: (ms) {
+                                setState(() => _seekMs = null);
+                                controller.seekTo(
+                                  Duration(milliseconds: ms.round()),
+                                );
+                              },
                             ),
                           ),
                           Text(
@@ -332,15 +486,33 @@ class _VideoPlayerSurfaceState extends ConsumerState<VideoPlayerSurface> {
                           ),
                         ],
                       ),
-                      if (_playingProxy)
-                        const Align(
-                          alignment: Alignment.centerLeft,
+                      if (_hasPreview)
+                        TextButton.icon(
+                          onPressed: () => _open(
+                            originalOnly: _playingProxy,
+                            restore: value,
+                          ),
+                          icon: const Icon(Icons.hd_outlined),
+                          label: Text(
+                            _playingProxy
+                                ? '720p preview · Use original'
+                                : 'Original · Use 720p preview',
+                          ),
+                        )
+                      else if (Platform.isAndroid &&
+                          widget.item.trashedAt == null)
+                        TextButton(
+                          onPressed: _creating
+                              ? null
+                              : _session != null
+                              ? () => _open(originalOnly: true, restore: value)
+                              : _createPreview,
                           child: Text(
-                            'Playing 720p preview',
-                            style: TextStyle(
-                              color: Colors.white70,
-                              fontSize: 11,
-                            ),
+                            _creating
+                                ? 'Creating 720p preview…'
+                                : _session != null
+                                ? 'Download original for offline playback'
+                                : 'Create 720p preview',
                           ),
                         ),
                     ],

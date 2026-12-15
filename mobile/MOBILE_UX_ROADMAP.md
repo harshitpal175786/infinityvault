@@ -1,6 +1,6 @@
 # InfinityVault Android · Google Photos experience roadmap
 
-**Status** — UX 1 and UX 2 checks passed. UX 3 is implemented with device verification pending. The [UX 2 checkpoint](https://github.com/harshitpal175786/infinityvault/commit/f70bd1a) includes the startup and scrubber fixes.
+**Status** — UX 1 and UX 2 checks passed. UX 3 is implemented with device verification pending. UX 4 is in progress. See the [deferred checks](ANDROID_TEST_BACKLOG.md) for both phases. The [UX 2 checkpoint](https://github.com/harshitpal175786/infinityvault/commit/f70bd1a) includes the startup and scrubber fixes.
 
 This is the execution order for upcoming mobile work. UX numbers are separate from the original migration phases. Video work moves to UX 4, discovery to UX 5 and 7, utilities to UX 6, and release to UX 8. Keep InfinityVault branding, Flutter, Drift, Riverpod and Telegram Saved Messages. Leave the web and Python projects unchanged.
 
@@ -9,7 +9,7 @@ This is the execution order for upcoming mobile work. UX numbers are separate fr
 | UX 1 | Photos, Collections and Search are one tap away | Passed |
 | UX 2 | Fast scrolling and reliable multi-select | Passed |
 | UX 3 | Immediate photo preview with full detail on zoom | Local checks passed, Android verification pending |
-| UX 4 | Earlier video playback and responsive seeking | Planned |
+| UX 4 | Earlier video playback and responsive seeking | Implementation started, untested |
 | UX 5 | Easier discovery across albums, dates, folders and text | Planned |
 | UX 6 | Clear backup status, safe cleanup and recovery | Planned |
 | UX 7 | Optional offline People, Places and object search | Planned |

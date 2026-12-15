@@ -7,6 +7,14 @@
 
 ---
 
+## UX 4 · Video startup and seeking · 2026-12-15
+
+**In progress, unverified.** Android can request ranges of up to 1 MiB through a private content provider backed by TDLib. The slider seeks on release. A range already requested may still finish. If the preview or progressive source fails, the player attempts the original, which can download the entire video over the current network.
+
+Users can request a local 720p MP4 preview from an available original. The Media3 queue processes one export at a time. Quality changes attempt to retain the playback position, volume and play state. Preview generation is optional to limit storage use.
+
+Analysis, builds, tests and installation for this change are deferred. See the [Android test backlog](ANDROID_TEST_BACKLOG.md) for the remaining UX 3 and UX 4 checks. Progressive startup, seek latency and preview compatibility remain unconfirmed.
+
 ## UX 3 · Photo opening and editing · 2026-12-15
 
 The viewer reuses the tapped tile image, decodes the original to the display size and requests native resolution on zoom. The first selection starts immediately. Subsequent pages wait for scrolling to end and 120 ms of stability. Offline and failed downloads retain the preview and offer Retry.

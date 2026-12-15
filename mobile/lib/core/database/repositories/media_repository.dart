@@ -95,6 +95,12 @@ class MediaRepository {
         .getSingleOrNull();
   }
 
+  Future<void> setVideoProxyState(String id, String state) async {
+    await (_db.update(_db.mediaItems)
+          ..where((t) => t.id.equals(id) & t.mediaType.equals('video')))
+        .write(MediaItemsCompanion(proxyState: Value(state)));
+  }
+
   Future<MediaItem> createMedia({
     required String originalName,
     required String mediaType,
