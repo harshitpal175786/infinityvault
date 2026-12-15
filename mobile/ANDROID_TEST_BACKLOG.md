@@ -5,15 +5,22 @@ See the [Phase 8 QA report](PHASE_8_QA.md) for completed runs. Unchecked lines c
 ## Run together on the Phase 8 checkout
 
 - [ ] Record the commit, Android version, device, ABI and build type. Keep one isolated QA package for all five phases. Start with a pre-upgrade QA database containing both indexed and unindexed screenshots. Also cover a fresh install.
-- [ ] From mobile, run formatting checks, strict Flutter analysis, the full unit and widget suite and the ARM64 debug build. Run the five existing integration suites against the isolated QA package. Record failures separately from device findings.
+- [x] Format, strict analysis, unit and widget suite, ARM64 debug build and five isolated QA integration suites. See [results and scope](PHASE_8_QA.md).
 - [ ] Open a photo and video from Collections and filtered Search, return to the previous grid position, switch tabs and repeat offline. Check startup after force-stop, during backup and after an interrupted download. Record profile measurements separately from debug checks.
 - [ ] Keep the regular app update until after the QA checks below. Do not clear user storage. Use approved test media for live Telegram transfers.
+
+## UX 8 · Packaging and release
+
+- [x] Compile the debug APK, split ARM64 release APK and App Bundle. Verify debug signing and identify unsigned release artifacts.
+- [ ] Verify 16 KiB ELF alignment for TDLib, then run the receiver, startup, upload and playback checks on a 16 KiB device.
+- [ ] Confirm release signing identity and version codes. Exercise fresh install, in-place upgrade, first-tap cold launch and rollback with a release-signed QA package. Preserve the regular app and its data.
+- [ ] Measure frame pacing, memory, battery and video latency under the [roadmap conditions](MOBILE_UX_ROADMAP.md). Complete the open device and live Telegram checks below.
 
 ## UX 3 · Photo viewer
 
 Local verification at [a235189](https://github.com/harshitpal175786/infinityvault/commit/a235189) passed strict analysis and 64 tests. The ARM64 debug APK built. A profile APK installed under the QA package, but the connection dropped before usable measurements came back. The regular app has not received this update. Run the isolated profile with `python3 tool/android_qa.py --device SERIAL --photo-profile`.
 
-- [ ] Run `tool/photo_profile.dart` in the QA profile build. Capture all 20 IVPHOTO opens and the final result. Separate first renders from screen-sized renders, cold from warm, and local files from cached and simulated downloads. Check hashes and both prefetch policies. The fixture uses a synthetic 100 ms delay.
+- [x] Run `tool/photo_profile.dart` in the QA profile build. Capture all 20 IVPHOTO opens and the final result. Separate first renders from screen-sized renders, cold from warm, and local files from cached and simulated downloads. Check hashes and both prefetch policies. The fixture uses a synthetic 100 ms delay.
 - [ ] Exercise real gallery taps, fast swipes, reverse direction, pinch, double-tap, swipe down and the details sheet. Verify no stale image or blank transition. Check large portrait, landscape and rotated originals, uppercase extensions, unavailable files, low storage and offline retry.
 - [ ] Measure peak and post-close memory and verify active viewer and editor files survive cache pressure. Verify editing a remote image fetches the original, saves a separate full-size copy, and cancellation leaves the original checksum unchanged.
 - [ ] With an approved Telegram fixture, confirm prioritization and deduplication, downloaded SHA-256, retry after network loss and no speculative transfers on mobile data or metered Wi-Fi. Verify Android network detection on real networks. The simulated check does not cover these.

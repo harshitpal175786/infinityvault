@@ -9,9 +9,9 @@
 
 ## UX 8 · Android verification and optimization · 2026-12-15
 
-**In progress.** Started from [the UX 7 checkpoint](https://github.com/harshitpal175786/infinityvault/commit/6f55af2). Strict analysis and 76 unit and widget tests passed. The [QA report](PHASE_8_QA.md) records measurements, packaging and rollout limitations. The [Android backlog](ANDROID_TEST_BACKLOG.md) tracks checks beyond the automated suites.
+**In progress.** Started from [the UX 7 checkpoint](https://github.com/harshitpal175786/infinityvault/commit/6f55af2). Strict analysis, 76 unit and widget tests and all six device tests across five suites passed on the A015 with Android 16. Device checks used the isolated QA package. A 20-open synthetic profile measured median times of 19 ms for the first image and 44 ms for the screen-sized image. The [QA report](PHASE_8_QA.md) records measurements, packaging and rollout limitations. The [Android backlog](ANDROID_TEST_BACKLOG.md) tracks checks beyond the automated suites.
 
-The video range channel now validates native arguments. Gallery queries seek directly to a date and ID. Refreshes preserve deep scroll windows, month jumps reuse summaries, and selection changes share one transaction. Startup checks only the file fields in small pages. Release signing uses an external configuration. Earlier phase entries describe their original checkpoints.
+The video range channel now validates native arguments. Gallery queries seek directly to a date and ID. Refreshes preserve deep scroll windows, month jumps reuse summaries, and selection changes share one transaction. Startup checks only the file fields in small pages. The debug APK, 58.5 MB ARM64 split APK and 108.5 MB App Bundle built. The release artifacts remain unsigned. The TDLib native library still needs 16 KiB device verification. Release signing uses an external configuration. Earlier phase entries describe their original checkpoints.
 
 ## UX 7 · Offline Places and manual organization · 2026-12-15
 
