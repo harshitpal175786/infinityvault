@@ -197,6 +197,18 @@ class TelegramMediaCache {
     }
   }
 
+  bool isBusy(String id) =>
+      _inFlightDownloads.containsKey(id) ||
+      _queuedOrActiveThumbs.contains(id) ||
+      _protectedPaths.keys.any(
+        (path) => p.basenameWithoutExtension(path) == id,
+      );
+
+  void resetThumbnail(String id) {
+    _failedThumbIds.remove(id);
+    _paths.thumbnailIndex.invalidate(id);
+  }
+
   /// Protect the original for the entire time a viewer or editor needs it,
   /// including the interval between a download and Flutter opening the file.
   void Function() protectOriginal(MediaItem item) {
@@ -343,7 +355,7 @@ class TelegramMediaCache {
     var freed = 0;
     for (final entry in files) {
       if (totalBytes - freed <= targetBytes) break;
-      if (_protectedPaths.containsKey(entry.file.path)) {
+      if (isBusy(p.basenameWithoutExtension(entry.file.path))) {
         continue;
       }
       if (entry.file.path == protectPath) continue;

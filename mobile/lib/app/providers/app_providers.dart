@@ -14,6 +14,7 @@ import '../../core/security/secure_vault.dart';
 import '../../core/storage/file_reconciler.dart';
 import '../../core/storage/storage_paths.dart';
 import '../../services/backup_service/device_backup_service.dart';
+import '../../services/backup_service/backup_notification_service.dart';
 import '../../services/backup_service/integrity_and_backup_service.dart';
 import '../../services/backup_service/workmanager_dispatcher.dart';
 import '../../services/media_service/exif_service.dart';
@@ -126,6 +127,7 @@ final telegramUploadWorkerProvider = FutureProvider<TelegramUploadWorker>((
     paths,
     gateway,
     logger,
+    canUpload: () async => await backupBlock(db) == null,
     onAutoBackupThresholdReached: () async {
       await backupService.backupMetadataToTelegram();
     },
@@ -183,7 +185,10 @@ final telegramBootstrapProvider = FutureProvider<void>((ref) async {
       if (backupSettings.enabled &&
           backupSettings.selectedAlbumIds.isNotEmpty) {
         await DeviceBackupScheduler.syncSchedule(backupSettings);
-        unawaited(deviceBackup.syncSelectedFolders());
+        final db = await ref.watch(appDatabaseProvider.future);
+        if (await backupBlock(db, scan: true) == null) {
+          unawaited(deviceBackup.syncSelectedFolders());
+        }
       }
     }
   } catch (err) {
@@ -210,11 +215,36 @@ final mediaServiceProvider = FutureProvider<MediaService>((ref) async {
   final gateway = ref.watch(telegramGatewayProvider);
   final logger = ref.watch(appLoggerProvider);
   final worker = await ref.watch(telegramUploadWorkerProvider.future);
+  final uploads = await ref.watch(uploadRepositoryProvider.future);
+  final cache = await ref.watch(telegramMediaCacheProvider.future);
+  final network = ref.watch(networkConnectivityGatewayProvider);
   return MediaService(
     mediaRepo,
     paths,
     exif,
     thumbs,
+    inUse: (item) => cache.isBusy(item.id) || thumbs.isProcessing,
+    verifyOriginal: (item) async {
+      final owner = (await uploads.getConnection())?.telegramUserId;
+      if (owner == null ||
+          gateway is! TelegramOriginalVerifier ||
+          !await network.hasNetworkConnection() ||
+          await gateway.getCurrentStage() != TelegramAuthStage.ready) {
+        return false;
+      }
+      final verified = await (gateway as TelegramOriginalVerifier)
+          .verifyOriginal(
+            accountId: owner,
+            messageId: item.telegramMessageId!,
+            vaultId: item.id,
+            checksum: item.checksum!,
+            size: item.sizeBytes,
+          );
+      return verified &&
+          await network.hasNetworkConnection() &&
+          (await uploads.getConnection())?.telegramUserId == owner &&
+          (await gateway.getConnectedUser())?.userId == owner;
+    },
     deleteRemoteMessage: (msgId) async {
       final stage = await gateway.getCurrentStage();
       if (stage == TelegramAuthStage.ready) {
@@ -276,6 +306,7 @@ final deviceBackupServiceProvider = FutureProvider<DeviceBackupService>((
     gallery,
     network,
     logger,
+    canContinue: () async => await backupBlock(db, scan: true) == null,
     onProcessUploads: () async {
       final stage = await gateway.getCurrentStage();
       if (stage != TelegramAuthStage.ready) return 0;
@@ -286,6 +317,17 @@ final deviceBackupServiceProvider = FutureProvider<DeviceBackupService>((
     unawaited(service.dispose());
   });
   return service;
+});
+
+final backupSessionProvider = FutureProvider<BackupSession>((ref) async {
+  final session = BackupSession(
+    await ref.watch(appDatabaseProvider.future),
+    await ref.watch(uploadRepositoryProvider.future),
+    await ref.watch(deviceBackupServiceProvider.future),
+    await ref.watch(telegramUploadWorkerProvider.future),
+  );
+  ref.onDispose(session.dispose);
+  return session;
 });
 
 final deviceBackupProgressProvider = StreamProvider<DeviceBackupProgress>((

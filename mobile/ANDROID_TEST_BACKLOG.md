@@ -1,11 +1,11 @@
-# Combined UX 3–5 verification when a phone is available
+# Combined UX 3–6 verification when a phone is available
 
 These checks are pending. Keep the real app installed. Use a separate QA application ID and namespace with synthetic media and isolated storage. See [device QA isolation](TESTING_STRATEGY.md). Never clear the regular app or run destructive recovery tests against a personal account.
 
-## Run together on the Phase 5 checkout
+## Run together on the Phase 6 checkout
 
-- [ ] Record the commit, Android version, device, ABI and build type. Keep one isolated QA package for all three phases. Start with a pre-upgrade QA database containing both indexed and unindexed screenshots. Also cover a fresh install.
-- [ ] From mobile, run formatting checks, strict Flutter analysis, the full unit and widget suite and the ARM64 debug build. Run the five existing integration suites against the isolated QA package. Record failures separately from device findings. UX 4 and UX 5 have never been built or tested together.
+- [ ] Record the commit, Android version, device, ABI and build type. Keep one isolated QA package for all four phases. Start with a pre-upgrade QA database containing both indexed and unindexed screenshots. Also cover a fresh install.
+- [ ] From mobile, run formatting checks, strict Flutter analysis, the full unit and widget suite and the ARM64 debug build. Run the five existing integration suites against the isolated QA package. Record failures separately from device findings. UX 4–6 have never been built or tested together.
 - [ ] Open a photo and video from Collections and filtered Search, return to the previous grid position, switch tabs and repeat offline. Check startup after force-stop, during backup and after an interrupted download. Record profile measurements separately from debug checks.
 - [ ] Keep the regular app update until after the QA checks below. Do not clear user storage. Use approved test media for live Telegram transfers.
 
@@ -36,3 +36,14 @@ Local verification at [a235189](https://github.com/harshitpal175786/infinityvaul
 - [ ] Test local screenshot OCR in airplane mode. Include empty images, unavailable originals, unsupported files and remote-only rows. Cancel during a scan, resume after restart and confirm completed rows are skipped. Confirm no original downloads and no duplicate results. Test literal percent and underscore, date boundaries, place text, GPS, favorite, type, camera, album and tag filters together.
 - [ ] Use synthetic exact duplicates and same-name files with different hashes. Cancel review, change group membership during review, keep a non-oldest copy and restore from Trash. Confirm no source or Telegram deletions. Check conflicting sizes, missing hashes and private duplicates.
 - [ ] Record the combined results and unverified cases in [project status](PROJECT_STATUS.md) before sign-off.
+
+## UX 6 · Backup, storage and recovery
+
+Use only disposable QA originals with known hashes on an isolated test account for removal and recovery. Keep personal data out of cleanup testing.
+
+- [ ] Run the updated Utilities widget and cleanup regression cases. Compile the Android service, check manifest registration and test Android 8, 13 and 15 or newer. Check notification permission granted and denied, screen-off transfers, foreground start failure, system timeout, task removal and relaunch. Confirm no ongoing notification after completion or failure.
+- [ ] Compare dashboard and notification counts to Drift during import, retries, disconnect, reconnect and failed transfers. Pause and resume from both surfaces. Verify an active file can finish, the next waits, and pause survives restart. Check Wi-Fi, metered networks, charging and connectivity changes mid-batch.
+- [ ] Overlap WorkManager with a manual batch and cold launch. Confirm one TDLib receiver and one upload per item. Interrupt an upload, restart and check recovery of missing jobs, thumbnails and duplicate references.
+- [ ] Fill the original download cache past 500 MiB. Verify least-recently-used order, deferred eviction and protection of active downloads, viewer, editor, export and temporary files. Compare category previews and refreshed totals with actual files. Keep camera originals and TDLib storage intact. Check cancellation, symlinks, concurrent writes, already-removed files, offline browsing and thumbnail regeneration. Benchmark JPEG against WebP before changing formats.
+- [ ] On test fixtures only, verify refusal for a missing, stale, cached, partially downloaded or replaced Telegram file, wrong account, mismatched hash, edited caption, timeout, disconnection, low storage, changed local file, active viewer, locked record, external path, symlink and cancellation. Check itemized results and remaining disk usage including TDLib. Verify a successful removal keeps both thumbnails and the remote message, survives restart as remote-only, and redownloads byte-for-byte. Confirm removing one duplicate never deletes a shared remote original.
+- [ ] Check integrity, export metadata, restore twice into an isolated database and compare media hashes, album and tag memberships, totals and visibility. Record device, build, logs, measurements and unresolved issues before marking UX 6 passed.

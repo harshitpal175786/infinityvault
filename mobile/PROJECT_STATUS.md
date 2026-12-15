@@ -7,6 +7,15 @@
 
 ---
 
+## UX 6 · Backup and storage · 2026-12-15
+
+**Implemented, unverified.** The [UX 5 checkpoint](https://github.com/harshitpal175786/infinityvault/commit/9062a9f) was confirmed on GitHub. Device folders in Collections show indexed media. The Explore hub, duplicate review, batch screenshot OCR and paginated search still need Android verification.
+
+- Profile → Backup status shows the live queue, Telegram connection, folder settings and last completed scan. The Android data sync foreground service runs during user-started batches with the existing Dart upload worker. WorkManager continues scheduled discovery. Pause persists across sessions and stops further uploads at file boundaries. The service depends on the app engine and stops when the task is removed. Check interruption recovery separately.
+- Utilities & Diagnostics reports cache sizes, offers category-specific clearing, and links to integrity checks, metadata backup and restore. TDLib storage is separate and read-only in this screen. The existing 500 MiB limit applies to downloaded originals only. Thumbnail format remains JPEG pending the WebP comparison.
+- Free Up Device Space reviews up to 500 records per batch. Removal requires a matching Saved Messages document and vault caption, same connected account, fresh TDLib download, matching SHA-256 and size, and a final local file and database check. Only the new verification download is released through TDLib's cache API. Existing cached files, unavailable proofs and unmatched legacy captions can cause the operation to skip a copy. Large batches can use substantial bandwidth.
+- Only Dart formatting was run. No static analysis, build, tests, live Telegram requests, real cleanup or installation were performed. See the [combined UX 3–6 backlog](ANDROID_TEST_BACKLOG.md). Keep cleanup off personal data until the isolated checks pass.
+
 ## UX 5 · Collections and search · 2026-12-15
 
 **Implemented, unverified.** This follows the [UX 4 checkpoint](https://github.com/harshitpal175786/infinityvault/commit/46ca8f9). No analysis, builds, tests or device installation were run for UX 5. The [combined UX 3–5 backlog](ANDROID_TEST_BACKLOG.md) records the required checks.

@@ -777,19 +777,63 @@ class MediaRepository {
         );
   }
 
-  /// Returns eligible backed-up media items that still have a local copy on disk.
-  Future<List<MediaItem>> listBackedUpWithLocalCopy({int limit = 500}) {
-    return (_db.select(_db.mediaItems)
-          ..where(
-            (t) =>
-                t.clientId.equals(AppDatabase.ownerClientId) &
-                t.trashedAt.isNull() &
-                t.telegramMessageId.isNotNull() &
-                t.fileState.equals('remote_only').not(),
-          )
-          ..limit(limit))
+  Future<List<MediaItem>> listBackedUpWithLocalCopy({int limit = 500}) async {
+    final rows = await _db
+        .customSelect(
+          '''
+      SELECT m.* FROM media_items m WHERE ${AppDatabase.visible('m')}
+        AND telegram_message_id IS NOT NULL AND upload_status = 'backed_up'
+        AND file_state = 'present'
+      ORDER BY (local_path LIKE 'uploads/%') DESC, created_at, id LIMIT ?
+    ''',
+          variables: [Variable.withInt(limit)],
+        )
         .get();
+    return rows.map(_mapRowToMediaItem).toList();
   }
+
+  Future<bool> hasOtherReference(MediaItem item, {bool remote = false}) async {
+    final column = remote ? 'telegram_message_id' : 'local_path';
+    final result = await _db
+        .customSelect(
+          '''
+      SELECT 1 FROM media_items WHERE id <> ? AND $column = ? LIMIT 1
+    ''',
+          variables: [
+            Variable.withString(item.id),
+            if (remote)
+              Variable.withInt(item.telegramMessageId!)
+            else
+              Variable.withString(item.localPath),
+          ],
+        )
+        .get();
+    return result.isNotEmpty;
+  }
+
+  Future<bool> releaseVerifiedUpload(
+    MediaItem expected,
+    Future<bool> Function() remove,
+  ) => _db.transaction(() async {
+    final item = await getMedia(expected.id);
+    if (item == null ||
+        item.localPath != expected.localPath ||
+        item.checksum != expected.checksum ||
+        item.sizeBytes != expected.sizeBytes ||
+        item.telegramMessageId != expected.telegramMessageId ||
+        item.fileState != 'present' ||
+        item.uploadStatus != 'backed_up' ||
+        !await isVisible(item.id) ||
+        await hasOtherReference(item)) {
+      return false;
+    }
+    await setFileState(item.id, 'remote_only');
+    if (!await remove()) {
+      await setFileState(item.id, 'present');
+      return false;
+    }
+    return true;
+  });
 
   Future<List<CameraOptionSummary>> cameraOptions() async {
     final rows = await _db

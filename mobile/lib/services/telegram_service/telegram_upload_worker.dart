@@ -39,6 +39,7 @@ class TelegramUploadWorker {
     this._logger, {
     this.onAutoBackupThresholdReached,
     this.shouldYield,
+    this.canUpload,
   });
 
   final AppDatabase _db;
@@ -49,6 +50,7 @@ class TelegramUploadWorker {
   final AppLogger _logger;
   final Future<void> Function()? onAutoBackupThresholdReached;
   final bool Function()? shouldYield;
+  final Future<bool> Function()? canUpload;
 
   final StreamController<UploadWorkerProgress?> _progressController =
       StreamController<UploadWorkerProgress?>.broadcast();
@@ -87,6 +89,7 @@ class TelegramUploadWorker {
     var uploadedCount = 0;
 
     try {
+      if (canUpload != null && !await canUpload!()) return 0;
       final stage = await _gateway.getCurrentStage();
       if (stage != TelegramAuthStage.ready) {
         return 0;
@@ -104,7 +107,10 @@ class TelegramUploadWorker {
 
         var madeProgress = false;
         for (final job in pending) {
-          if (shouldYield?.call() ?? false) return uploadedCount;
+          if ((shouldYield?.call() ?? false) ||
+              (canUpload != null && !await canUpload!())) {
+            return uploadedCount;
+          }
           final item = await _mediaRepo.getMedia(job.mediaId);
           if (item == null || item.trashedAt != null) {
             await (_db.delete(
@@ -176,7 +182,8 @@ class TelegramUploadWorker {
               AppDatabase.changesSinceBackupKey,
             );
             final changes = int.tryParse(rawChanges ?? '0') ?? 0;
-            if (changes >= AppDatabase.autoBackupThreshold &&
+            if ((canUpload == null || await canUpload!()) &&
+                changes >= AppDatabase.autoBackupThreshold &&
                 onAutoBackupThresholdReached != null) {
               try {
                 await onAutoBackupThresholdReached!.call();

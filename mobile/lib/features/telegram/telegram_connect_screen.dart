@@ -258,15 +258,19 @@ class _TelegramConnectScreenState extends ConsumerState<TelegramConnectScreen> {
   Future<void> _uploadQueuedNow() async {
     await _runAction(() async {
       final uploadRepo = await ref.read(uploadRepositoryProvider.future);
-      await uploadRepo.ensureUploadJobsForUnbackedUpMedia(includeFailed: true);
-      final worker = await ref.read(telegramUploadWorkerProvider.future);
-      final uploaded = await worker.processPendingUploads();
+      final session = await ref.read(backupSessionProvider.future);
+      final uploaded = (await session.run(
+        scan: false,
+        retry: true,
+      )).uploadedCount;
       final queue = await uploadRepo.getQueueSnapshot();
       if (!mounted) return;
       setState(() {
         _queueSnapshot = queue;
         if (uploaded > 0) {
           _statusMessage = 'Uploaded $uploaded item(s) to Saved Messages.';
+        } else if (queue.queued + queue.uploading > 0) {
+          _statusMessage = 'Uploads pending. Check Backup status for details.';
         } else if (queue.failed > 0) {
           _statusMessage =
               'No items uploaded (${queue.failed} failed — check connection or missing local files).';

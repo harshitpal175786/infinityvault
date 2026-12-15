@@ -24,9 +24,10 @@ part 'app_database.g.dart';
   ],
 )
 class AppDatabase extends _$AppDatabase {
-  AppDatabase(super.e);
+  AppDatabase(super.e, {this.recoverJobs = true});
+  final bool recoverJobs;
 
-  factory AppDatabase.openAt(File file) {
+  factory AppDatabase.openAt(File file, {bool recoverJobs = true}) {
     return AppDatabase(
       NativeDatabase.createInBackground(
         file,
@@ -35,6 +36,7 @@ class AppDatabase extends _$AppDatabase {
           db.execute('PRAGMA journal_mode = WAL;');
         },
       ),
+      recoverJobs: recoverJobs,
     );
   }
 
@@ -106,7 +108,7 @@ class AppDatabase extends _$AppDatabase {
         CREATE TRIGGER IF NOT EXISTS remove_media_ocr AFTER DELETE ON media_items
         BEGIN DELETE FROM media_ocr_index WHERE media_id = OLD.id; END
       ''');
-      if (!details.wasCreated) {
+      if (!details.wasCreated && recoverJobs) {
         await resetInterruptedJobs();
       }
     },

@@ -232,26 +232,27 @@ class UploadRepository {
   }
 
   Future<UploadQueueSnapshot> getQueueSnapshot() async {
-    final rows =
-        await (_db.selectOnly(_db.mediaItems)
-              ..addColumns([
-                _db.mediaItems.uploadStatus,
-                _db.mediaItems.id.count(),
-              ])
-              ..where(
-                _db.mediaItems.clientId.equals(AppDatabase.ownerClientId) &
-                    _db.mediaItems.trashedAt.isNull(),
-              )
-              ..groupBy([_db.mediaItems.uploadStatus]))
-            .get();
-
+    final rows = await _db
+        .customSelect(
+          '''
+      SELECT CASE
+        WHEN m.telegram_message_id IS NOT NULL THEN 'backed_up'
+        WHEN j.status = 'uploading' THEN 'uploading'
+        WHEN j.status = 'failed' OR m.upload_status = 'failed' THEN 'failed'
+        ELSE 'queued' END AS state, count(*) AS n
+      FROM media_items m LEFT JOIN upload_jobs j ON j.media_id = m.id
+      WHERE m.client_id = ? AND m.trashed_at IS NULL GROUP BY state
+    ''',
+          variables: [Variable.withString(AppDatabase.ownerClientId)],
+        )
+        .get();
     var queued = 0;
     var uploading = 0;
     var failed = 0;
     var backedUp = 0;
     for (final row in rows) {
-      final status = row.read(_db.mediaItems.uploadStatus);
-      final count = row.read(_db.mediaItems.id.count()) ?? 0;
+      final status = row.read<String>('state');
+      final count = row.read<int>('n');
       switch (status) {
         case 'queued':
           queued += count;

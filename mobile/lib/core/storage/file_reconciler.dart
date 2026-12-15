@@ -79,6 +79,11 @@ class FileReconciler {
           continue;
         }
 
+        if (row.fileState == 'remote_only' && row.telegramMessageId != null) {
+          ok++;
+          continue;
+        }
+
         final name = p.basename(stored);
         final relocated = File(p.join(_paths.uploadsDir.path, name));
         if (name.isNotEmpty && relocated.existsSync()) {

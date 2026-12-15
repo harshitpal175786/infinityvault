@@ -16,6 +16,7 @@ import '../telegram_service/telegram_models.dart';
 import '../telegram_service/telegram_upload_worker.dart';
 import '../thumbnail_service/thumbnail_service.dart';
 import 'device_backup_service.dart';
+import 'backup_notification_service.dart';
 import 'integrity_and_backup_service.dart';
 
 const String kDeviceBackupPeriodicTaskName = 'infinityvault.device_backup';
@@ -42,7 +43,25 @@ void infinityVaultWorkmanagerDispatcher() {
     );
     try {
       final paths = await StoragePaths.initialize();
-      db = AppDatabase.openAt(paths.databaseFile);
+      db = AppDatabase.openAt(paths.databaseFile, recoverJobs: false);
+      final database = db;
+      final network = ConnectivityPlusGateway();
+      Future<bool> allowed() async {
+        if (yieldToApp ||
+            await database.getSetting(pauseKey) == 'true' ||
+            await database.getSetting(DeviceBackupService.enabledKey) !=
+                'true') {
+          return false;
+        }
+        final wifiOnly =
+            await database.getSetting(DeviceBackupService.wifiOnlyKey) !=
+            'false';
+        return wifiOnly
+            ? network.isOnUnmeteredWifi()
+            : network.hasNetworkConnection();
+      }
+
+      if (!await allowed()) return true;
       await FileReconciler(db, paths).reconcile();
 
       final mediaRepo = MediaRepository(db);
@@ -77,6 +96,7 @@ void infinityVaultWorkmanagerDispatcher() {
         gateway,
         logger,
         shouldYield: () => yieldToApp,
+        canUpload: allowed,
         onAutoBackupThresholdReached: () async {
           await backupService.backupMetadataToTelegram();
         },
@@ -94,8 +114,9 @@ void infinityVaultWorkmanagerDispatcher() {
         mediaService,
         thumbs,
         PhotoManagerDeviceGalleryGateway(),
-        ConnectivityPlusGateway(),
+        network,
         logger,
+        canContinue: allowed,
         onProcessUploads: () async {
           final stage = await gateway.getCurrentStage();
           if (stage != TelegramAuthStage.ready) return 0;
@@ -107,11 +128,6 @@ void infinityVaultWorkmanagerDispatcher() {
       if (yieldToApp) return true;
       if (settings.enabled && settings.selectedAlbumIds.isNotEmpty) {
         await deviceBackup.syncSelectedFolders(maxNewItemsPerRun: 50);
-      } else {
-        final stage = await gateway.getCurrentStage();
-        if (stage == TelegramAuthStage.ready) {
-          await worker.processPendingUploads();
-        }
       }
       return true;
     } catch (err, st) {

@@ -230,7 +230,21 @@ void main() {
     expect(preview.freedCount, 1);
     expect(preview.externalSkippedCount, 1);
 
-    final freed = await mediaService.freeUpDeviceSpace();
+    // A stored message ID alone must never authorize cleanup.
+    final refused = await mediaService.freeUpDeviceSpace(preview: preview);
+    expect(refused.freedCount, 0);
+    expect(
+      storagePaths.resolveLocal(vaultRes.item.localPath).existsSync(),
+      isTrue,
+    );
+    final verifiedService = MediaService(
+      mediaRepo,
+      storagePaths,
+      ExifService(),
+      thumbnailService,
+      verifyOriginal: (item) async => item.id == vaultRes.item.id,
+    );
+    final freed = await verifiedService.freeUpDeviceSpace(preview: preview);
     expect(freed.freedCount, 1);
     expect(freed.freedBytes, greaterThan(0));
     expect(

@@ -15,7 +15,8 @@ import '../../features/search/search_screen.dart';
 import '../../features/settings/settings_screen.dart';
 import '../../features/telegram/telegram_connect_screen.dart';
 import '../../shared/models/media_filter.dart';
-import '../../shared/widgets/section_placeholder_screen.dart';
+import '../../features/backup/backup_status_screen.dart';
+import '../../features/backup/utilities_screen.dart';
 
 final rootNavigatorKey = GlobalKey<NavigatorState>(debugLabel: 'root');
 
@@ -48,14 +49,19 @@ GoRouter createAppRouter({String initialLocation = '/splash'}) {
         builder: (context, state) => const LockedFolderScreen(),
       ),
       GoRoute(
+        path: '/backup-status',
+        parentNavigatorKey: rootNavigatorKey,
+        builder: (context, state) => const BackupStatusScreen(),
+      ),
+      GoRoute(
+        path: '/free-space',
+        parentNavigatorKey: rootNavigatorKey,
+        builder: (context, state) => const FreeSpaceScreen(),
+      ),
+      GoRoute(
         path: '/utilities',
         parentNavigatorKey: rootNavigatorKey,
-        builder: (context, state) => const SectionPlaceholderScreen(
-          title: 'Utilities & Recovery',
-          icon: Icons.shield_outlined,
-          description: 'Library integrity checks, metadata backup, Saved Messages restore, and cache tools.',
-          targetPhase: 'Phase 9',
-        ),
+        builder: (context, state) => const UtilitiesScreen(),
       ),
       GoRoute(
         path: '/favorites',

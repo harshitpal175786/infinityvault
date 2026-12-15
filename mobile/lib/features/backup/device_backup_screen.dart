@@ -82,11 +82,9 @@ class _DeviceBackupScreenState extends ConsumerState<DeviceBackupScreen> {
   }
 
   Future<void> _syncNow() async {
-    final service = await ref.read(deviceBackupServiceProvider.future);
     try {
-      final summary = await service.syncSelectedFolders(
-        ignoreWifiConstraint: false,
-      );
+      final session = await ref.read(backupSessionProvider.future);
+      final summary = await session.run(scan: true);
       if (!mounted) return;
       if (summary.waitingForWifi) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -207,9 +205,9 @@ class _DeviceBackupScreenState extends ConsumerState<DeviceBackupScreen> {
                               TextButton(
                                 onPressed: () async {
                                   final s = await ref.read(
-                                    deviceBackupServiceProvider.future,
+                                    backupSessionProvider.future,
                                   );
-                                  s.cancelSync();
+                                  await s.pause();
                                 },
                                 child: const Text('Pause'),
                               ),

@@ -66,3 +66,14 @@ class TelegramVideoSource {
   final int length;
   final Future<Uint8List> Function(int offset, int count) read;
 }
+
+/// Only gateways able to prove a specific Saved Messages original can release space.
+abstract interface class TelegramOriginalVerifier {
+  Future<bool> verifyOriginal({
+    required int accountId,
+    required int messageId,
+    required String vaultId,
+    required String checksum,
+    required int size,
+  });
+}

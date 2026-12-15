@@ -1,6 +1,6 @@
 # InfinityVault Android · Google Photos experience roadmap
 
-**Status** — UX 1 and UX 2 checks passed. UX 3 is implemented with device verification pending. UX 4 and UX 5 have implementation checkpoints awaiting verification. See the [combined UX 3–5 checklist](ANDROID_TEST_BACKLOG.md). The [UX 2 checkpoint](https://github.com/harshitpal175786/infinityvault/commit/f70bd1a) includes the startup and scrubber fixes.
+**Status** — UX 1 and UX 2 checks passed. UX 3 is implemented with device verification pending. UX 4–6 have implementation checkpoints awaiting verification. See the [combined UX 3–6 checklist](ANDROID_TEST_BACKLOG.md). The [UX 2 checkpoint](https://github.com/harshitpal175786/infinityvault/commit/f70bd1a) includes the startup and scrubber fixes.
 
 This is the execution order for upcoming mobile work. UX numbers are separate from the original migration phases. Video work moves to UX 4, discovery to UX 5 and 7, utilities to UX 6, and release to UX 8. Keep InfinityVault branding, Flutter, Drift, Riverpod and Telegram Saved Messages. Leave the web and Python projects unchanged.
 
@@ -11,7 +11,7 @@ This is the execution order for upcoming mobile work. UX numbers are separate fr
 | UX 3 | Immediate photo preview with full detail on zoom | Local checks passed, Android verification pending |
 | UX 4 | Earlier video playback and responsive seeking | Implementation started, untested |
 | UX 5 | Easier discovery across albums, dates, folders and text | Implemented, untested |
-| UX 6 | Clear backup status, safe cleanup and recovery | Planned |
+| UX 6 | Clear backup status, safe cleanup and recovery | Implemented, untested |
 | UX 7 | Optional offline People, Places and object search | Planned |
 | UX 8 | Verified Android release | Planned |
 
@@ -79,6 +79,8 @@ The current state describes the starting code. Each phase includes verification 
 **Pass when** a match beyond the first 200 items is reachable, combined filters work for OCR and metadata, canceled scans resume without duplicate entries and hidden items stay out of public surfaces. Test offline and with limited media permission.
 
 ## UX 6 · Backup, device space and recovery
+
+**Implementation pending verification.** Open Profile → Backup status and Settings → Utilities & Diagnostics. Test Free Up Device Space against disposable fixtures before using it with personal data. A check of message availability alone cannot authorize removing an original.
 
 - Show pending, uploading, paused, failed, disconnected and complete states from the actual queue. Open details from the profile sheet.
 - Implement an Android foreground backup service for long user-started batches. Keep scheduled discovery in WorkManager. Use one upload queue across both paths, respect network and charging preferences, and connect the existing progress notification to queue counts, pause and resume.

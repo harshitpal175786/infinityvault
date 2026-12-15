@@ -105,8 +105,9 @@ class VideoPreviewQueue {
     final output = paths.proxyFile(item.id);
     final temp = File('${output.path}.part.mp4');
     try {
-      if (!await original.exists())
+      if (!await original.exists()) {
         throw const FileSystemException('Missing original');
+      }
       if (await temp.exists()) await temp.delete();
       await repo.setVideoProxyState(item.id, 'running');
       final ok = await _channel.invokeMethod<bool>('preview', {

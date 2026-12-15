@@ -10,7 +10,6 @@ import '../../core/database/app_database.dart';
 import '../../core/logging/app_logger.dart';
 import '../media_service/media_service.dart';
 import '../thumbnail_service/thumbnail_service.dart';
-import 'backup_notification_service.dart';
 
 class DeviceAlbumSummary {
   const DeviceAlbumSummary({
@@ -166,7 +165,7 @@ class ConnectivityPlusGateway implements NetworkConnectivityGateway {
       return results.contains(ConnectivityResult.wifi) ||
           results.contains(ConnectivityResult.ethernet);
     } catch (_) {
-      return true;
+      return false;
     }
   }
 
@@ -176,7 +175,7 @@ class ConnectivityPlusGateway implements NetworkConnectivityGateway {
       final results = await _connectivity.checkConnectivity();
       return results.any((r) => r != ConnectivityResult.none);
     } catch (_) {
-      return true;
+      return false;
     }
   }
 }
@@ -309,6 +308,7 @@ class DeviceBackupService {
     this._network,
     this._logger, {
     this.onProcessUploads,
+    this.canContinue,
   });
 
   final AppDatabase _db;
@@ -318,6 +318,7 @@ class DeviceBackupService {
   final NetworkConnectivityGateway _network;
   final AppLogger _logger;
   final Future<int> Function()? onProcessUploads;
+  final Future<bool> Function()? canContinue;
 
   static const String enabledKey = 'device_backup_enabled';
   static const String albumIdsKey = 'device_backup_album_ids';
@@ -479,6 +480,10 @@ class DeviceBackupService {
         if (_cancelRequested) break;
         var page = 0;
         while (!_cancelRequested) {
+          if (canContinue != null && !await canContinue!()) {
+            _cancelRequested = true;
+            break;
+          }
           final candidates = await _gallery.listAlbumAssetsPaged(
             albumId,
             page: page,
@@ -538,7 +543,9 @@ class DeviceBackupService {
                 await _saveSeenAssetIds(seenIds);
                 dirtySeen = false;
                 await _thumbnailService.processPendingJobs();
-                if (processUploads && onProcessUploads != null) {
+                if (!_cancelRequested &&
+                    processUploads &&
+                    onProcessUploads != null) {
                   uploaded += await onProcessUploads!();
                 }
               }
@@ -584,10 +591,12 @@ class DeviceBackupService {
         }
       }
 
-      await _db.setSetting(
-        lastSyncAtKey,
-        DateTime.now().toUtc().toIso8601String(),
-      );
+      if (!_cancelRequested) {
+        await _db.setSetting(
+          lastSyncAtKey,
+          DateTime.now().toUtc().toIso8601String(),
+        );
+      }
 
       _emit(
         DeviceBackupProgress(
@@ -632,26 +641,6 @@ class DeviceBackupService {
   void _emit(DeviceBackupProgress progress) {
     if (!_progressController.isClosed) {
       _progressController.add(progress);
-    }
-    if (progress.isActive) {
-      unawaited(
-        BackupNotificationService.showProgress(
-          title: 'InfinityVault Backup',
-          body:
-              progress.message ??
-              'Scanned ${progress.scannedCount} · New ${progress.importedCount}',
-          progress:
-              progress.importedCount +
-              progress.duplicateCount +
-              progress.failedCount,
-          max: progress.scannedCount,
-          ongoing: true,
-        ),
-      );
-    } else if (progress.stage == DeviceBackupStage.completed ||
-        progress.stage == DeviceBackupStage.cancelled ||
-        progress.stage == DeviceBackupStage.waitingForWifi) {
-      unawaited(BackupNotificationService.dismiss());
     }
   }
 

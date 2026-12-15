@@ -27,6 +27,8 @@ class MediaService {
     this._exifService,
     this._thumbnailService, {
     this.deleteRemoteMessage,
+    this.verifyOriginal,
+    this.inUse,
     this.onMediaQueuedForUpload,
   });
 
@@ -36,6 +38,9 @@ class MediaService {
   final ThumbnailService _thumbnailService;
   final Future<void> Function(int telegramMessageId)? deleteRemoteMessage;
   final VoidCallback? onMediaQueuedForUpload;
+  final Future<bool> Function(MediaItem)? verifyOriginal;
+  final bool Function(MediaItem)? inUse;
+  bool _cleaning = false;
 
   static const _uuid = Uuid();
 
@@ -190,7 +195,9 @@ class MediaService {
     if (existing == null) return false;
 
     final remoteMsgId = existing.telegramMessageId;
-    if (remoteMsgId != null && deleteRemoteMessage != null) {
+    if (remoteMsgId != null &&
+        deleteRemoteMessage != null &&
+        !await _mediaRepo.hasOtherReference(existing, remote: true)) {
       await deleteRemoteMessage!.call(remoteMsgId);
     }
 
@@ -229,68 +236,114 @@ class MediaService {
     return ok;
   }
 
-  /// Estimates how much app-private `uploads/` storage can be freed safely
-  /// (items with a verified Telegram Saved Messages `telegramMessageId`).
+  Future<bool> _owned(File file) async {
+    if (file.parent.path != _paths.uploadsDir.path ||
+        await FileSystemEntity.type(file.path, followLinks: false) !=
+            FileSystemEntityType.file) {
+      return false;
+    }
+    final docs = await _paths.documentsDir.resolveSymbolicLinks();
+    return p.dirname(await file.resolveSymbolicLinks()) ==
+        p.join(docs, 'uploads');
+  }
+
   Future<FreeUpSpaceResult> previewFreeUpSpace() async {
     final candidates = await _mediaRepo.listBackedUpWithLocalCopy();
-    final normalizedDocs = p.normalize(_paths.documentsDir.path);
-    var bytes = 0;
-    var count = 0;
-    var externalSkipped = 0;
-
+    final items = <MediaItem>[];
+    var external = 0;
     for (final item in candidates) {
       final file = _paths.resolveLocal(item.localPath);
-      if (!file.existsSync()) continue;
-      final normalizedFile = p.normalize(file.path);
-      if (!p.isWithin(normalizedDocs, normalizedFile)) {
-        externalSkipped += 1;
+      if (!await _owned(file)) {
+        external++;
         continue;
       }
-      bytes += file.lengthSync();
-      count += 1;
+      items.add(item);
     }
-
     return FreeUpSpaceResult(
-      freedCount: count,
-      freedBytes: bytes,
-      externalSkippedCount: externalSkipped,
+      freedCount: items.length,
+      freedBytes: items.fold<int>(0, (n, m) => n + m.sizeBytes),
+      externalSkippedCount: external,
+      candidates: List.unmodifiable(items),
     );
   }
 
-  /// Deletes app-private local copies inside `uploads/` for items already
-  /// verified in Telegram Saved Messages, keeping thumbnails on disk so the
-  /// timeline remains fast offline.
-  Future<FreeUpSpaceResult> freeUpDeviceSpace() async {
-    final candidates = await _mediaRepo.listBackedUpWithLocalCopy();
-    final normalizedDocs = p.normalize(_paths.documentsDir.path);
-    var bytes = 0;
-    var count = 0;
-    var externalSkipped = 0;
-
-    for (final item in candidates) {
-      if (item.telegramMessageId == null) continue;
-      final file = _paths.resolveLocal(item.localPath);
-      if (!file.existsSync()) {
-        await _mediaRepo.setFileState(item.id, 'remote_only');
-        continue;
+  /// Only evaluate the records shown in the confirmation. Missing network,
+  /// account, fresh remote proof or local identity all mean keep the file.
+  Future<FreeUpSpaceResult> freeUpDeviceSpace({
+    FreeUpSpaceResult? preview,
+    bool Function()? cancelled,
+    void Function(int, int)? progress,
+  }) async {
+    if (_cleaning) throw StateError('Cleanup already running');
+    _cleaning = true;
+    try {
+      final plan = preview ?? await previewFreeUpSpace();
+      final outcomes = <({String name, String result})>[];
+      var bytes = 0;
+      var count = 0;
+      for (final item in plan.candidates) {
+        if (cancelled?.call() == true) break;
+        progress?.call(outcomes.length + 1, plan.candidates.length);
+        var status = 'Kept · verification unavailable';
+        try {
+          final file = _paths.resolveLocal(item.localPath);
+          final digest = item.checksum;
+          if (digest == null ||
+              !RegExp(r'^[0-9a-f]{64}$').hasMatch(digest) ||
+              item.sizeBytes <= 0 ||
+              !await _owned(file) ||
+              (inUse?.call(item) ?? false) ||
+              !await _mediaRepo.isVisible(item.id)) {
+            status = 'Kept · unavailable or in use';
+          } else if (verifyOriginal != null) {
+            final before = await file.stat();
+            if (before.size != item.sizeBytes ||
+                !await _owned(file) ||
+                await HashUtils.sha256File(file) != digest) {
+              status = 'Kept · local content changed';
+            } else if (await verifyOriginal!(item)
+                .timeout(const Duration(minutes: 6))) {
+              final removed = await _mediaRepo.releaseVerifiedUpload(
+                item,
+                () async {
+                  if (!await _owned(file)) return false;
+                  final now = await file.stat();
+                  if (now.size != before.size ||
+                      now.modified != before.modified ||
+                      now.changed != before.changed ||
+                      (cancelled?.call() ?? false) ||
+                      (inUse?.call(item) ?? false)) {
+                    return false;
+                  }
+                  await file.delete();
+                  return true;
+                },
+              );
+              if (removed) {
+                bytes += item.sizeBytes;
+                count++;
+              }
+              status = removed
+                  ? 'Verified · local copy removed'
+                  : 'Kept · changed or in use';
+            }
+          }
+        } on TimeoutException {
+          status = 'Kept · verification timed out';
+        } catch (_) {
+          status = 'Could not complete verification or cleanup';
+        }
+        outcomes.add((name: item.originalName, result: status));
       }
-      final normalizedFile = p.normalize(file.path);
-      if (!p.isWithin(normalizedDocs, normalizedFile)) {
-        externalSkipped += 1;
-        continue;
-      }
-      final len = file.lengthSync();
-      await file.delete();
-      await _mediaRepo.setFileState(item.id, 'remote_only');
-      bytes += len;
-      count += 1;
+      return FreeUpSpaceResult(
+        freedCount: count,
+        freedBytes: bytes,
+        externalSkippedCount: plan.externalSkippedCount,
+        outcomes: outcomes,
+      );
+    } finally {
+      _cleaning = false;
     }
-
-    return FreeUpSpaceResult(
-      freedCount: count,
-      freedBytes: bytes,
-      externalSkippedCount: externalSkipped,
-    );
   }
 }
 
@@ -299,9 +352,13 @@ class FreeUpSpaceResult {
     required this.freedCount,
     required this.freedBytes,
     this.externalSkippedCount = 0,
+    this.candidates = const [],
+    this.outcomes = const [],
   });
 
   final int freedCount;
   final int freedBytes;
   final int externalSkippedCount;
+  final List<MediaItem> candidates;
+  final List<({String name, String result})> outcomes;
 }

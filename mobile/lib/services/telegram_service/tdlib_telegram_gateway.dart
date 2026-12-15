@@ -5,6 +5,7 @@ import 'dart:io' as io;
 import 'package:path/path.dart' as p;
 
 import '../../core/logging/app_logger.dart';
+import '../../core/utilities/hash_utils.dart';
 import 'raw_td_runtime.dart';
 import 'telegram_gateway.dart';
 import 'telegram_models.dart';
@@ -12,7 +13,8 @@ import 'telegram_models.dart';
 /// TDLib-backed [TelegramGateway] running over Android `libtdjson.so` via FFI,
 /// using raw JSON maps via [RawTdRuntime] so TDLib schema drift between
 /// `libtdjson.so` and Dart TL wrappers can never drop or time out responses.
-class TdlibTelegramGateway implements TelegramGateway, TelegramVideoGateway {
+class TdlibTelegramGateway
+    implements TelegramGateway, TelegramVideoGateway, TelegramOriginalVerifier {
   TdlibTelegramGateway(this._logger, {this.onForegroundRequested});
 
   final AppLogger _logger;
@@ -662,6 +664,113 @@ class TdlibTelegramGateway implements TelegramGateway, TelegramVideoGateway {
         await input.close();
       }
     });
+  }
+
+  @override
+  Future<bool> verifyOriginal({
+    required int accountId,
+    required int messageId,
+    required String vaultId,
+    required String checksum,
+    required int size,
+  }) async {
+    final chat = await _ensureSavedMessagesChatId();
+    final client = _requireInitializedClient();
+    final root = _tdlibDirectory;
+    if (root == null || chat != accountId || accountId <= 0 || messageId <= 0) {
+      return false;
+    }
+
+    // A plain getMessage can succeed from the local database. Require an
+    // explicit Saved Messages search for the caption on each side of the read.
+    Future<Map<String, dynamic>?> find() async {
+      if (_client != client ||
+          (await getConnectedUser())?.userId != accountId) {
+        return null;
+      }
+      final result = await client.invoke({
+        '@type': 'searchChatMessages',
+        'chat_id': chat,
+        'query': vaultId,
+        'from_message_id': 0,
+        'offset': 0,
+        'limit': 20,
+        'filter': {'@type': 'searchMessagesFilterDocument'},
+      }, timeout: const Duration(seconds: 15));
+      final messages = result['messages'];
+      if (messages is! List) return null;
+      for (final raw in messages) {
+        final message = _asMap(raw);
+        if (message == null ||
+            _asInt(message['chat_id']) != chat ||
+            _asInt(message['id']) != messageId ||
+            message['sending_state'] != null) {
+          continue;
+        }
+        final saved = _mapSavedMessageMap(message);
+        if (saved == null ||
+            !saved.caption.split('\n').contains('Vault ID: $vaultId')) {
+          continue;
+        }
+        final file = _extractFileFromMessageMap(message);
+        if (file == null || _asInt(file['size']) != size) continue;
+        final remote = _asMap(file['remote']);
+        if (remote?['is_uploading_completed'] == true &&
+            _asString(remote?['unique_id']).isNotEmpty) {
+          return file;
+        }
+      }
+      return null;
+    }
+
+    final file = await find();
+    if (file == null) return false;
+    final local = _asMap(file['local']);
+    // TDLib can return the upload source or a previous download without
+    // contacting Telegram. Neither is sufficient evidence for deletion.
+    if (local == null ||
+        local['can_be_downloaded'] != true ||
+        local['is_downloading_completed'] != false ||
+        local['is_downloading_active'] != false ||
+        local['downloaded_size'] != 0) {
+      return false;
+    }
+    final downloaded = await client.invoke({
+      '@type': 'downloadFile',
+      'file_id': _asInt(file['id']),
+      'priority': 16,
+      'offset': 0,
+      'limit': 0,
+      'synchronous': true,
+    }, timeout: const Duration(minutes: 5));
+    final result = _asMap(downloaded['local']);
+    if (result?['is_downloading_completed'] != true) return false;
+    final copy = io.File(_asString(result?['path']));
+    if (!p.isWithin(
+          await io.Directory(root).resolveSymbolicLinks(),
+          await copy.resolveSymbolicLinks(),
+        ) ||
+        await copy.length() != size ||
+        await HashUtils.sha256File(copy) != checksum) {
+      return false;
+    }
+    final identity = _asMap(file['remote'])?['unique_id'];
+    if (_client != client ||
+        result?['can_be_deleted'] != true ||
+        _asMap(downloaded['remote'])?['unique_id'] != identity) {
+      return false;
+    }
+    // Release only the new verification download through TDLib's local
+    // cache API. No Saved Messages deletion is involved in this flow.
+    await client.invoke({
+      '@type': 'deleteFile',
+      'file_id': _asInt(downloaded['id']),
+    });
+    if (await copy.exists()) return false;
+    final again = await find();
+    return _client == client &&
+        again != null &&
+        _asMap(again['remote'])?['unique_id'] == identity;
   }
 
   @override

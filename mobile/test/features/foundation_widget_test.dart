@@ -89,7 +89,7 @@ void main() {
       );
       await tester.tap(find.text('Utilities & Diagnostics'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('Scheduled for Phase 9.'), findsOneWidget);
+      expect(find.text('Storage on this device'), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();

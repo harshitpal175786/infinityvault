@@ -1,10 +1,5 @@
 package dev.infinityvault.infinityvault
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.content.Context
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
@@ -12,7 +7,6 @@ import android.media.ExifInterface
 import android.media.MediaMetadataRetriever
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import io.flutter.embedding.android.FlutterFragmentActivity
@@ -31,6 +25,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        BackupForegroundService.attach(this, flutterEngine.dartExecutor.binaryMessenger)
         videos = VideoBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
@@ -116,83 +111,13 @@ class MainActivity : FlutterFragmentActivity() {
                     }
                 }
 
-                "showBackupNotification" -> {
-                    val title = call.argument<String>("title") ?: "InfinityVault Backup"
-                    val body = call.argument<String>("body") ?: "Backing up media…"
-                    val progress = call.argument<Int>("progress") ?: 0
-                    val max = call.argument<Int>("max") ?: 0
-                    val ongoing = call.argument<Boolean>("ongoing") ?: true
-                    showBackupNotification(title, body, progress, max, ongoing)
-                    result.success(true)
-                }
-
-                "dismissBackupNotification" -> {
-                    dismissBackupNotification()
-                    result.success(true)
-                }
-
                 else -> result.notImplemented()
             }
         }
     }
 
-    private fun showBackupNotification(
-        title: String,
-        body: String,
-        progress: Int,
-        max: Int,
-        ongoing: Boolean
-    ) {
-        if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            return
-        }
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        val channelId = "infinityvault_backup"
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                channelId,
-                "Vault Backup Progress",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Shows progress while backing up photos and videos to Telegram."
-                setShowBadge(false)
-            }
-            manager.createNotificationChannel(channel)
-        }
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, channelId)
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(this)
-        }
-        builder.setSmallIcon(applicationInfo.icon)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setOnlyAlertOnce(true)
-            .setOngoing(ongoing)
-            .setAutoCancel(!ongoing)
-        if (ongoing && max > 0) {
-            builder.setProgress(max, progress.coerceIn(0, max), false)
-        } else if (ongoing) {
-            builder.setProgress(0, 0, true)
-        } else {
-            builder.setProgress(0, 0, false)
-        }
-        manager.notify(BACKUP_NOTIFICATION_ID, builder.build())
-    }
-
-    private fun dismissBackupNotification() {
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        manager.cancel(BACKUP_NOTIFICATION_ID)
-    }
-
-    companion object {
-        private const val BACKUP_NOTIFICATION_ID = 4107
-    }
-
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        BackupForegroundService.detach(this)
         videos?.close()
         videos = null
         super.cleanUpFlutterEngine(flutterEngine)

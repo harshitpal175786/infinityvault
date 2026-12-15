@@ -120,10 +120,10 @@ class SettingsScreen extends ConsumerWidget {
                   leading: const Icon(Icons.cleaning_services_outlined),
                   title: const Text('Free Up Device Space'),
                   subtitle: const Text(
-                    'Remove local vault copies already verified in Telegram',
+                    'Check Telegram originals before removing local copies',
                   ),
                   trailing: const Icon(Icons.chevron_right),
-                  onTap: () => _handleFreeUpSpace(context, ref),
+                  onTap: () => context.push('/free-space'),
                 ),
                 const Divider(height: 1),
                 ListTile(
@@ -190,68 +190,6 @@ class SettingsScreen extends ConsumerWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  static String _formatBytes(int bytes) {
-    if (bytes < 1024) return '$bytes B';
-    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
-    if (bytes < 1024 * 1024 * 1024) {
-      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-    }
-    return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
-  }
-
-  Future<void> _handleFreeUpSpace(BuildContext context, WidgetRef ref) async {
-    final service = await ref.read(mediaServiceProvider.future);
-    final preview = await service.previewFreeUpSpace();
-    if (!context.mounted) return;
-    if (preview.freedCount == 0) {
-      final extra = preview.externalSkippedCount > 0
-          ? ' (${preview.externalSkippedCount} external camera-roll files are kept safe.)'
-          : '';
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'No backed-up vault copies available to clean up.$extra',
-          ),
-        ),
-      );
-      return;
-    }
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Free Up Device Space?'),
-        content: Text(
-          'Remove ${preview.freedCount} local vault copy(ies) '
-          '(${_formatBytes(preview.freedBytes)})? Originals stay safely in '
-          'Telegram Saved Messages and thumbnails remain offline.'
-          '${preview.externalSkippedCount > 0 ? '\n\n${preview.externalSkippedCount} external device folder file(s) will not be deleted.' : ''}',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Free up'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !context.mounted) return;
-
-    final result = await service.freeUpDeviceSpace();
-    if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'Freed ${_formatBytes(result.freedBytes)} from ${result.freedCount} backed-up item(s).',
-        ),
       ),
     );
   }

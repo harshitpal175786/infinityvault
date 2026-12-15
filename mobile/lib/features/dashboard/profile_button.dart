@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers/app_providers.dart';
+import '../backup/backup_status_screen.dart';
 
 class ProfileButton extends ConsumerWidget {
   const ProfileButton({super.key});
@@ -54,7 +55,7 @@ class _ProfileSheet extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final account = ref.watch(telegramConnectionProvider);
-    final progress = ref.watch(deviceBackupProgressProvider).value;
+    final status = ref.watch(backupStatusProvider).value;
     return SafeArea(
       top: false,
       child: SingleChildScrollView(
@@ -79,6 +80,7 @@ class _ProfileSheet extends ConsumerWidget {
             ),
             const Divider(),
             for (final (icon, title, route) in [
+              (Icons.cloud_done_outlined, 'Backup status', '/backup-status'),
               (Icons.cloud_outlined, 'Telegram Saved Messages', '/telegram'),
               (Icons.backup_outlined, 'Device folder backup', '/device-backup'),
               (Icons.settings_outlined, 'Settings', '/settings'),
@@ -86,9 +88,8 @@ class _ProfileSheet extends ConsumerWidget {
               ListTile(
                 leading: Icon(icon),
                 title: Text(title),
-                subtitle:
-                    route == '/device-backup' && progress?.isActive == true
-                    ? const Text('Backup in progress')
+                subtitle: route == '/backup-status' && status != null
+                    ? Text(status.label)
                     : null,
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => Navigator.pop(context, route),
