@@ -1,11 +1,11 @@
-# Combined UX 3–6 verification when a phone is available
+# Combined UX 3–7 verification when a phone is available
 
 These checks are pending. Keep the real app installed. Use a separate QA application ID and namespace with synthetic media and isolated storage. See [device QA isolation](TESTING_STRATEGY.md). Never clear the regular app or run destructive recovery tests against a personal account.
 
-## Run together on the Phase 6 checkout
+## Run together on the Phase 7 checkout
 
-- [ ] Record the commit, Android version, device, ABI and build type. Keep one isolated QA package for all four phases. Start with a pre-upgrade QA database containing both indexed and unindexed screenshots. Also cover a fresh install.
-- [ ] From mobile, run formatting checks, strict Flutter analysis, the full unit and widget suite and the ARM64 debug build. Run the five existing integration suites against the isolated QA package. Record failures separately from device findings. UX 4–6 have never been built or tested together.
+- [ ] Record the commit, Android version, device, ABI and build type. Keep one isolated QA package for all five phases. Start with a pre-upgrade QA database containing both indexed and unindexed screenshots. Also cover a fresh install.
+- [ ] From mobile, run formatting checks, strict Flutter analysis, the full unit and widget suite and the ARM64 debug build. Run the five existing integration suites against the isolated QA package. Record failures separately from device findings. UX 4–7 have never been built or tested together.
 - [ ] Open a photo and video from Collections and filtered Search, return to the previous grid position, switch tabs and repeat offline. Check startup after force-stop, during backup and after an interrupted download. Record profile measurements separately from debug checks.
 - [ ] Keep the regular app update until after the QA checks below. Do not clear user storage. Use approved test media for live Telegram transfers.
 
@@ -47,3 +47,11 @@ Use only disposable QA originals with known hashes on an isolated test account f
 - [ ] Fill the original download cache past 500 MiB. Verify least-recently-used order, deferred eviction and protection of active downloads, viewer, editor, export and temporary files. Compare category previews and refreshed totals with actual files. Keep camera originals and TDLib storage intact. Check cancellation, symlinks, concurrent writes, already-removed files, offline browsing and thumbnail regeneration. Benchmark JPEG against WebP before changing formats.
 - [ ] On test fixtures only, verify refusal for a missing, stale, cached, partially downloaded or replaced Telegram file, wrong account, mismatched hash, edited caption, timeout, disconnection, low storage, changed local file, active viewer, locked record, external path, symlink and cancellation. Check itemized results and remaining disk usage including TDLib. Verify a successful removal keeps both thumbnails and the remote message, survives restart as remote-only, and redownloads byte-for-byte. Confirm removing one duplicate never deletes a shared remote original.
 - [ ] Check integrity, export metadata, restore twice into an isolated database and compare media hashes, album and tag memberships, totals and visibility. Record device, build, logs, measurements and unresolved issues before marking UX 6 passed.
+
+## UX 7 · Offline Places and manual organization
+
+- [ ] Run the new database cases in test/database/media_repository_test.dart. Check new installs and upgrades from UX 6. Verify startup, the manual link table, the size index and opening existing libraries. Verify new imports and retries create no face jobs and existing OCR still works.
+- [ ] With networking disabled, open Places, pinch, pan, zoom, reset, center a group and compare each marker count with its paginated results. Include close and distant points, poles, longitude boundaries, invalid coordinates, zero pairs, missing EXIF and locations without nearby city names. Confirm no map requests or location permission prompts. Measure pan frame times with 10,000 geotagged items.
+- [ ] Select multiple photos and videos, tag a person, repeat, rename, search, remove some tags and reopen. Verify no faces or embeddings are created. Check old snapshots, new metadata backup and repeated isolated restore. Verify linked names and visible counts across lock, archive, trash, permanent deletion and restoration.
+- [ ] Test consecutive local days across time zones, month and year boundaries, daylight saving, single days, gaps and runs longer than 14 days. Confirm suggestions do not create albums until saved. Check duplicate names, rollback and no duplicate original files.
+- [ ] Check monthly and yearly favorites, full-month navigation, camera model and manufacturer fallback, Screenshots and Downloads, size filters and equal-size pagination. Compare totals including remote items. Check retained tabs, small screens, large text, both themes and invalidation after changing visibility.

@@ -7,6 +7,12 @@
 
 ---
 
+## UX 7 · Offline Places and manual organization · 2026-12-15
+
+**Implemented, unverified.** Built on [the UX 6 checkpoint](https://github.com/harshitpal175786/infinityvault/commit/1c4c530). No new AI model, map service or location permission. The bundled [Natural Earth overview](assets/map/README.md) uses existing GPS metadata. It has approximate city labels and no street detail. Manual people links are included in Telegram metadata snapshots. Older snapshots have no manual links. Existing historical face records are preserved.
+
+Collections adds Places, People, Cameras, date-based Trip suggestions and Large files. Monthly highlights extend Memories. Trip albums require a user save. See the [roadmap](MOBILE_UX_ROADMAP.md) for grouping rules. Added database regression cases. Only formatting was run. Analysis, builds, tests and installation remain deferred in the [combined Android backlog](ANDROID_TEST_BACKLOG.md).
+
 ## UX 6 · Backup and storage · 2026-12-15
 
 **Implemented, unverified.** The [UX 5 checkpoint](https://github.com/harshitpal175786/infinityvault/commit/9062a9f) was confirmed on GitHub. Device folders in Collections show indexed media. The Explore hub, duplicate review, batch screenshot OCR and paginated search still need Android verification.

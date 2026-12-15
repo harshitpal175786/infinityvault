@@ -1,6 +1,6 @@
 # InfinityVault Android · Google Photos experience roadmap
 
-**Status** — UX 1 and UX 2 checks passed. UX 3 is implemented with device verification pending. UX 4–6 have implementation checkpoints awaiting verification. See the [combined UX 3–6 checklist](ANDROID_TEST_BACKLOG.md). The [UX 2 checkpoint](https://github.com/harshitpal175786/infinityvault/commit/f70bd1a) includes the startup and scrubber fixes.
+**Status** — UX 1 and UX 2 checks passed. UX 3 is implemented with device verification pending. UX 4–7 have implementation checkpoints awaiting verification. See the [combined UX 3–7 checklist](ANDROID_TEST_BACKLOG.md). The [UX 2 checkpoint](https://github.com/harshitpal175786/infinityvault/commit/f70bd1a) includes the startup and scrubber fixes.
 
 This is the execution order for upcoming mobile work. UX numbers are separate from the original migration phases. Video work moves to UX 4, discovery to UX 5 and 7, utilities to UX 6, and release to UX 8. Keep InfinityVault branding, Flutter, Drift, Riverpod and Telegram Saved Messages. Leave the web and Python projects unchanged.
 
@@ -12,7 +12,7 @@ This is the execution order for upcoming mobile work. UX numbers are separate fr
 | UX 4 | Earlier video playback and responsive seeking | Implementation started, untested |
 | UX 5 | Easier discovery across albums, dates, folders and text | Implemented, untested |
 | UX 6 | Clear backup status, safe cleanup and recovery | Implemented, untested |
-| UX 7 | Optional offline People, Places and object search | Planned |
+| UX 7 | Offline Places, manual People and smart organization | Implemented, untested |
 | UX 8 | Verified Android release | Planned |
 
 ## Feature coverage
@@ -28,8 +28,8 @@ The current state describes the starting code. Each phase includes verification 
 | Progressive video playback | Pending | UX 4 tests partial downloads and seeking before the full file arrives. |
 | Video proxy generation | Pending | UX 4 generates 720p previews and supports switching to the original. |
 | Advanced memory optimization | Pending | UX 2 tunes grid decoding and cache limits. UX 3 releases unused viewer images. |
-| Face recognition and People | Pending | UX 7 adds opt-in local face grouping and a People collection. |
-| Explore and offline map | Pending | UX 5 adds Explore inside Collections. UX 7 adds an offline Places map. |
+| Manual People tags | Implemented, untested | UX 7 links names to items manually. Face recognition is deferred. |
+| Explore and offline map | Implemented, untested | UX 5 adds Explore inside Collections. UX 7 adds an offline Places map. |
 | Advanced cache manager | Pending | UX 6 adds live storage totals and selective cleanup in Utilities. |
 
 ## UX 1 · Navigation and visual foundation
@@ -89,12 +89,14 @@ The current state describes the starting code. Each phase includes verification 
 
 **Pass when** a screen-off backup reports accurate progress, notification controls match the app, and interrupted backup resumes without duplicates. Test denied notification permission and network changes. Verify an inaccessible or mismatched remote file prevents deletion and repeated restore into an isolated database preserves fixture metadata. Fill the original cache past 500 MiB and verify least-recently-used eviction, accurate totals and protection of active files and source originals.
 
-## UX 7 · Optional local discovery
+## UX 7 · Offline Places and manual organization
 
-- Add Places to Explore with an offline map of clustered geotagged photos. Tapping a cluster opens the matching photos. Add a People collection with opt-in on-device face grouping, person naming, merging and hiding. Reuse the People tables and expose names, places and optional object labels in Search.
-- Keep derived data local. Allow pausing, deleting the index and disabling scans. Exclude locked content from discovery and remove derived entries when visibility changes.
+- Collections → Explore includes Places, People, Trips and Cameras. The offline world overview uses [Natural Earth data](assets/map/README.md) and GPS coordinates already indexed in Drift. The map groups items into smaller cells on zoom. A nearby city label is approximate.
+- Select media in Photos and tap the person icon to add a name. Search includes manual names. People supports renaming and removing tags. Manual links use a separate table and are included in new Telegram metadata snapshots. New items and retries no longer schedule face jobs. Face recognition, object labeling and AI search are deferred. Existing OCR remains available.
+- Trips suggests groups of 2–14 consecutive local capture dates. Saving an album requires confirmation. Memories → Monthly shows one highlight per active day, preferring favorites, and opens the full month on request. The yearly highlights, Screenshots and Downloads views from UX 5 remain available.
+- Cameras groups by model with manufacturer fallback. Large files lists visible media by original size and includes remote originals. Local reclaimable space remains in Utilities.
 
-**Pass when** opt-out prevents scanning, index deletion clears results and interrupted indexing resumes without duplicate groups. Verify naming, merging and hiding with consented fixtures. In airplane mode, open a map cluster and verify its results exclude unrelated and untagged photos.
+**Pass when** the [UX 7 checks](ANDROID_TEST_BACKLOG.md) succeed offline, with protected fixtures, across restore and with a large library.
 
 ## UX 8 · Android release verification
 

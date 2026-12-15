@@ -3,6 +3,8 @@ import 'package:infinityvault/core/database/app_database.dart';
 import 'package:infinityvault/core/database/repositories/album_repository.dart';
 import 'package:infinityvault/core/database/repositories/media_repository.dart';
 import 'package:infinityvault/core/database/repositories/tag_repository.dart';
+import 'package:infinityvault/core/database/repositories/people_repository.dart';
+import 'package:infinityvault/core/database/repositories/organization_repository.dart';
 import 'package:infinityvault/services/media_service/ocr_service.dart';
 import 'package:infinityvault/core/errors/app_exception.dart';
 import 'package:infinityvault/shared/models/media_filter.dart';
@@ -48,6 +50,87 @@ void main() {
       description: description,
     );
   }
+
+  test(
+    'place groups and manual people share visibility and drill-down rules',
+    () async {
+      final org = OrganizationRepository(db);
+      final people = PeopleRepository(db);
+      final a = await insertSample('a.jpg', lat: 28.62, lon: 77.23);
+      final b = await insertSample('b.jpg', lat: 28.63, lon: 77.24);
+      await insertSample('unknown.jpg', lat: 0, lon: 0);
+      await insertSample('invalid.jpg', lat: 92, lon: -180);
+      await insertSample('other.jpg', lat: -90, lon: 180);
+      expect(await people.tagItems([a.id, b.id], name: 'Mina'), 2);
+      final person = (await people.manualLabels()).single;
+      expect(await people.tagItems([a.id], personId: person.id), 0);
+      await db.setSetting(AppDatabase.lockedIdsKey, '["${b.id}"]');
+      final groups = await org.places(96);
+      expect(groups.length, 2);
+      final nearby = groups.firstWhere((g) => g.latitude > 0);
+      expect(nearby.count, 1);
+      expect(
+        (await repo.listMediaPage(MediaFilter(cell: nearby.cell)))
+            .items
+            .single
+            .id,
+        a.id,
+      );
+      expect(
+        (await repo.listMediaPage(const MediaFilter(search: 'mina')))
+            .items
+            .single
+            .id,
+        a.id,
+      );
+      expect((await people.manualLabels()).single.count, 1);
+      expect(await people.untagItems(person.id, [a.id, b.id]), 1);
+      expect(await people.manualLabels(), isEmpty);
+      expect(await db.select(db.faces).get(), isEmpty);
+    },
+  );
+
+  test(
+    'trip dates, monthly favorites, size cursor and camera grouping',
+    () async {
+      final org = OrganizationRepository(db);
+      final day = DateTime(2025, 5, 15, 12);
+      String local(int offset) =>
+          day.add(Duration(days: offset)).toUtc().toIso8601String();
+      final a = await insertSample(
+        'a.jpg',
+        captureTime: local(0),
+        sizeBytes: 1024,
+        cameraModel: 'Phone',
+      );
+      await insertSample(
+        'b.jpg',
+        captureTime: local(0),
+        sizeBytes: 1024,
+        cameraModel: 'Phone',
+      );
+      await insertSample('c.jpg', captureTime: local(1), sizeBytes: 100);
+      await insertSample('d.jpg', captureTime: local(4), sizeBytes: 90);
+      await repo.updateMedia(a.id, isFavorite: true);
+      final trip = (await org.trips()).single;
+      expect(trip.count, 3);
+      expect(await AlbumRepository(db).listAlbums(), isEmpty);
+      await org.saveTrip(trip, 'Trip diary');
+      expect((await AlbumRepository(db).listAlbums()).single.mediaCount, 3);
+      final highlights = await org.monthHighlights('2025-05');
+      expect(highlights.length, 3);
+      expect(highlights.last.id, a.id);
+      expect((await repo.cameraOptions()).single.count, 2);
+      const bySize = MediaFilter(
+        collection: SmartCollection.largest,
+        minBytes: 100,
+      );
+      final page = await repo.listMediaPage(bySize, limit: 1);
+      final next = await repo.listMediaPage(bySize, cursor: page.nextCursor);
+      expect(next.items.map((m) => m.sizeBytes), [1024, 100]);
+      expect(next.items.first.id, isNot(page.items.first.id));
+    },
+  );
 
   test(
     'search pages include OCR and metadata once with identical filters',
@@ -182,7 +265,7 @@ void main() {
       final faceJobs = await db.select(db.faceJobs).get();
       expect(uploadJobs, hasLength(2));
       expect(thumbJobs, hasLength(2));
-      expect(faceJobs, hasLength(1)); // Only photos queue face jobs.
+      expect(faceJobs, isEmpty); // People labels are assigned by hand.
 
       expect(await db.getSetting(AppDatabase.changesSinceBackupKey), '2');
     },

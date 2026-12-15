@@ -14,6 +14,7 @@ import '../albums/album_picker_sheet.dart';
 import '../dashboard/profile_button.dart';
 import '../media_viewer/media_viewer_screen.dart';
 import '../tags/tag_picker_sheet.dart';
+import '../organization/people_screen.dart';
 import 'gallery_controller.dart';
 import 'gallery_interaction.dart';
 import 'timeline_grouping.dart';
@@ -604,6 +605,19 @@ class _GalleryScreenState extends ConsumerState<GalleryScreen>
               ),
               title: Text('${_selectedIds.length} selected'),
               actions: [
+                IconButton(
+                  icon: const Icon(Icons.person_add_alt_outlined),
+                  tooltip: 'Tag a person',
+                  onPressed: () async {
+                    final items = _selectedIds.toList();
+                    await Navigator.of(context, rootNavigator: true).push<void>(
+                      MaterialPageRoute(
+                        builder: (_) => PeopleScreen(tagIds: items),
+                      ),
+                    );
+                    if (mounted) setState(() => _selectedIds.clear());
+                  },
+                ),
                 TextButton(
                   onPressed: () {
                     setState(() {

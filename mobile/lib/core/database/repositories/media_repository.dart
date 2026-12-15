@@ -199,20 +199,6 @@ class MediaRepository {
             ),
           );
 
-      if (mediaType == 'photo') {
-        await _db
-            .into(_db.faceJobs)
-            .insert(
-              FaceJobsCompanion.insert(
-                id: _uuid.v4(),
-                mediaId: id,
-                status: 'queued',
-                createdAt: now,
-                updatedAt: now,
-              ),
-            );
-      }
-
       await _db.incrementBackupChangeCount();
     });
 
@@ -337,22 +323,6 @@ class MediaRepository {
               updatedAt: now,
             ),
           );
-
-      if (existing.mediaType == 'photo') {
-        await _db
-            .into(_db.faceJobs)
-            .insertOnConflictUpdate(
-              FaceJobsCompanion.insert(
-                id: _uuid.v4(),
-                mediaId: id,
-                status: 'queued',
-                attempts: const Value(0),
-                lastError: const Value(null),
-                createdAt: now,
-                updatedAt: now,
-              ),
-            );
-      }
     });
     return true;
   }
@@ -430,6 +400,29 @@ class MediaRepository {
           clauses.add('m.is_favorite = 1');
         }
     }
+    final cell = filter.cell;
+    if (cell != null) {
+      clauses.add(PlaceCell.valid);
+      clauses.add(
+        '${PlaceCell.column(cell.columns)} = ? AND ${PlaceCell.row(cell.columns)} = ?',
+      );
+      vars.addAll([Variable.withInt(cell.x), Variable.withInt(cell.y)]);
+    }
+    if (filter.localMonth != null) {
+      clauses.add("strftime('%Y-%m', m.capture_time, 'localtime') = ?");
+      vars.add(Variable.withString(filter.localMonth!));
+    }
+    if (filter.minBytes != null) {
+      clauses.add('m.size_bytes >= ?');
+      vars.add(Variable.withInt(filter.minBytes!));
+    }
+    if (filter.manualPersonId != null) {
+      clauses.add(
+        '''EXISTS (SELECT 1 FROM media_people mp JOIN people p ON p.id = mp.person_id
+        WHERE mp.media_id = m.id AND p.client_id = m.client_id AND p.is_hidden = 0 AND mp.person_id = ?)''',
+      );
+      vars.add(Variable.withString(filter.manualPersonId!));
+    }
     if (filter.albumId != null) {
       clauses.add(
         'EXISTS (SELECT 1 FROM album_media am WHERE am.media_id = m.id AND am.album_id = ?)',
@@ -460,10 +453,13 @@ class MediaRepository {
         '''(instr(lower(m.original_name), ?) > 0
         OR instr(lower(m.description), ?) > 0
         OR instr(lower(m.folder_path), ?) > 0
+        OR EXISTS (SELECT 1 FROM media_people mp JOIN people p ON p.id = mp.person_id
+                   WHERE mp.media_id = m.id AND p.client_id = m.client_id AND p.is_hidden = 0
+                     AND instr(lower(p.name), ?) > 0)
         OR EXISTS (SELECT 1 FROM media_ocr_index o
                    WHERE o.media_id = m.id AND instr(lower(o.ocr_text), ?) > 0))''',
       );
-      vars.addAll(List.generate(4, (_) => Variable.withString(term)));
+      vars.addAll(List.generate(5, (_) => Variable.withString(term)));
     }
     if (filter.before != null) {
       clauses.add('m.capture_time < ?');
@@ -520,25 +516,36 @@ class MediaRepository {
     if (filter.hasLocation != null) {
       clauses.add(
         filter.hasLocation!
-            ? '(m.latitude IS NOT NULL AND m.longitude IS NOT NULL)'
-            : '(m.latitude IS NULL OR m.longitude IS NULL)',
+            ? PlaceCell.valid
+            : 'NOT coalesce((${PlaceCell.valid}), 0)',
       );
     }
     if (filter.camera != null && filter.camera!.trim().isNotEmpty) {
-      clauses.add("COALESCE(m.camera_model, m.camera_make, '') = ?");
+      clauses.add("$_camera = ?");
       vars.add(Variable.withString(filter.camera!.trim()));
     }
 
     final recent = filter.collection == SmartCollection.recentlyAdded;
-    final timeColumn = recent ? 'm.created_at' : 'm.capture_time';
+    final largest = filter.collection == SmartCollection.largest;
+    final timeColumn = largest
+        ? 'm.size_bytes'
+        : recent
+        ? 'm.created_at'
+        : 'm.capture_time';
     final ascending = filter.sort == MediaSortOrder.oldest;
     if (cursor != null && cursor.isNotEmpty) {
       final decoded = _decodeCursor(cursor);
       final op = ascending ? '>' : '<';
       clauses.add('($timeColumn $op ? OR ($timeColumn = ? AND m.id $op ?))');
       vars.addAll([
-        Variable.withString(decoded.$1),
-        Variable.withString(decoded.$1),
+        if (largest)
+          Variable.withInt(int.parse(decoded.$1))
+        else
+          Variable.withString(decoded.$1),
+        if (largest)
+          Variable.withInt(int.parse(decoded.$1))
+        else
+          Variable.withString(decoded.$1),
         Variable.withString(decoded.$2),
       ]);
     }
@@ -567,7 +574,11 @@ class MediaRepository {
       items.removeRange(clampedLimit, items.length);
       final last = items.last;
       nextCursor = _encodeCursor(
-        recent ? last.createdAt : last.captureTime,
+        largest
+            ? last.sizeBytes.toString()
+            : recent
+            ? last.createdAt
+            : last.captureTime,
         last.id,
       );
     }
@@ -653,38 +664,34 @@ class MediaRepository {
   });
 
   Future<LargeFilesSummary> largestMedia({int limit = 20}) async {
-    final all =
-        await (_db.select(_db.mediaItems)
-              ..where(
-                (t) =>
-                    t.clientId.equals(AppDatabase.ownerClientId) &
-                    t.trashedAt.isNull(),
-              )
-              ..orderBy([(t) => OrderingTerm.desc(t.sizeBytes)]))
-            .get();
-
-    final total = all.fold<int>(0, (sum, item) => sum + item.sizeBytes);
-    final top = all.take(limit).toList();
-    final minBytes = top.isEmpty ? 0 : top.last.sizeBytes;
-    return LargeFilesSummary(totalBytes: total, minBytes: minBytes, items: top);
+    final rows = await _db
+        .customSelect(
+          '''
+      SELECT m.*, sum(m.size_bytes) OVER () AS total_size FROM media_items m
+      WHERE ${AppDatabase.visible('m')} ORDER BY m.size_bytes DESC, m.id DESC LIMIT ?
+    ''',
+          variables: [Variable.withInt(limit)],
+        )
+        .get();
+    final items = rows.map(_mapRowToMediaItem).toList();
+    return LargeFilesSummary(
+      totalBytes: rows.isEmpty ? 0 : rows.first.read<int>('total_size'),
+      minBytes: items.isEmpty ? 0 : items.last.sizeBytes,
+      items: items,
+    );
   }
 
   Future<LocationGapsSummary> locationGaps() async {
-    final photos =
-        await (_db.select(_db.mediaItems)..where(
-              (t) =>
-                  t.clientId.equals(AppDatabase.ownerClientId) &
-                  t.trashedAt.isNull() &
-                  t.mediaType.equals('photo'),
-            ))
-            .get();
-    final withLoc = photos
-        .where((p) => p.latitude != null && p.longitude != null)
-        .length;
+    final row = await _db.customSelect('''
+      SELECT count(*) AS n, count(CASE WHEN ${PlaceCell.valid} THEN 1 END) AS located
+      FROM media_items m WHERE ${AppDatabase.visible('m')} AND m.media_type = 'photo'
+    ''').getSingle();
+    final total = row.read<int>('n');
+    final located = row.read<int>('located');
     return LocationGapsSummary(
-      totalPhotos: photos.length,
-      withLocation: withLoc,
-      withoutLocation: photos.length - withLoc,
+      totalPhotos: total,
+      withLocation: located,
+      withoutLocation: total - located,
     );
   }
 
@@ -835,15 +842,18 @@ class MediaRepository {
     return true;
   });
 
+  static const _camera =
+      "coalesce(nullif(trim(m.camera_model), ''), nullif(trim(m.camera_make), ''), '')";
+
   Future<List<CameraOptionSummary>> cameraOptions() async {
     final rows = await _db
         .customSelect(
           '''
-      SELECT COALESCE(camera_model, camera_make) AS label, COUNT(*) AS cnt
+      SELECT $_camera AS label, COUNT(*) AS cnt
       FROM media_items m
       WHERE client_id = ?
         AND ${AppDatabase.visible('m')}
-        AND COALESCE(camera_model, camera_make, '') != ''
+        AND $_camera != ''
       GROUP BY label
       ORDER BY cnt DESC, label ASC
       ''',

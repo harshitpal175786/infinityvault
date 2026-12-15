@@ -209,6 +209,16 @@ class IntegrityAndBackupService {
     final peopleRows = await (_db.select(
       _db.people,
     )..where((t) => t.clientId.equals(AppDatabase.ownerClientId))).get();
+    final manualPeople = await _db
+        .customSelect(
+          '''
+      SELECT mp.person_id, mp.media_id FROM media_people mp
+      JOIN people p ON p.id = mp.person_id JOIN media_items m ON m.id = mp.media_id
+      WHERE m.client_id = ? AND p.client_id = m.client_id
+    ''',
+          variables: [Variable.withString(AppDatabase.ownerClientId)],
+        )
+        .get();
     final faceRows = await (_db.select(
       _db.faces,
     )..where((t) => t.clientId.equals(AppDatabase.ownerClientId))).get();
@@ -292,6 +302,7 @@ class IntegrityAndBackupService {
             'updated_at': pRow.updatedAt,
           },
       ],
+      'media_people': [for (final link in manualPeople) link.data],
       'faces': [
         for (final f in faceRows)
           {
@@ -824,6 +835,24 @@ class IntegrityAndBackupService {
                 ),
                 mode: InsertMode.insertOrIgnore,
               );
+        }
+
+        final links = snapshot['media_people'] as List? ?? const [];
+        for (final link in links) {
+          if (link is! Map) continue;
+          final person = link['person_id'];
+          final media = link['media_id'];
+          if (person is! String ||
+              media is! String ||
+              !existingIds.contains(media))
+            continue;
+          await _db.customStatement(
+            '''
+            INSERT OR IGNORE INTO media_people(person_id, media_id)
+            SELECT id, ? FROM people WHERE id = ? AND client_id = ?
+          ''',
+            [media, person, AppDatabase.ownerClientId],
+          );
         }
 
         final faces = snapshot['faces'] as List? ?? const [];

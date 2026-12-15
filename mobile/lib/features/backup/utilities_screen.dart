@@ -234,6 +234,12 @@ class _UtilitiesScreenState extends ConsumerState<UtilitiesScreen> {
             ),
           ),
           ListTile(
+            leading: const Icon(Icons.storage_outlined),
+            title: const Text('Large files'),
+            subtitle: const Text('Browse by original file size'),
+            onTap: _busy ? null : () => context.push('/large-files'),
+          ),
+          ListTile(
             leading: const Icon(Icons.cleaning_services_outlined),
             title: const Text('Free Up Device Space'),
             subtitle: const Text('Verify app-owned uploads first'),

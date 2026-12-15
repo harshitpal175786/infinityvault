@@ -10,6 +10,7 @@ import '../../shared/widgets/empty_state_view.dart';
 import '../../shared/widgets/media_tile.dart';
 import '../gallery/paged_media_grid.dart';
 import '../media_viewer/media_viewer_screen.dart';
+import '../organization/library_groups.dart';
 
 enum _Section {
   folders('Device folders', Icons.folder_outlined),
@@ -31,7 +32,12 @@ enum _Section {
     MediaFilter(collection: SmartCollection.recentlyAdded),
   ),
   tags('Tags', Icons.sell_outlined),
-  duplicates('Duplicates', Icons.copy_all_outlined);
+  duplicates('Duplicates', Icons.copy_all_outlined),
+  places('Places', Icons.map_outlined),
+  people('People', Icons.people_outline),
+  trips('Trips', Icons.luggage_outlined),
+  cameras('Cameras', Icons.camera_alt_outlined),
+  large('Large files', Icons.storage_outlined);
 
   const _Section(this.title, this.icon, [this.filter]);
   final String title;
@@ -51,6 +57,18 @@ class DiscoveryLinks extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     void open(_Section section) {
+      final route = switch (section) {
+        _Section.places => '/places',
+        _Section.people => '/people',
+        _Section.trips => '/trips',
+        _Section.cameras => '/cameras',
+        _Section.large => '/large-files',
+        _ => null,
+      };
+      if (route != null) {
+        context.push(route);
+        return;
+      }
       final filter = section.filter;
       _push(
         context,
@@ -73,6 +91,7 @@ class DiscoveryLinks extends StatelessWidget {
                 _Section.videos,
                 _Section.screenshots,
                 _Section.downloads,
+                _Section.large,
               ])
                 Padding(
                   padding: const EdgeInsets.only(right: 8),
@@ -103,6 +122,10 @@ class DiscoveryLinks extends StatelessWidget {
                   _Section.recent,
                   _Section.tags,
                   _Section.duplicates,
+                  _Section.places,
+                  _Section.people,
+                  _Section.trips,
+                  _Section.cameras,
                 ])
                   SizedBox(
                     width: width,
@@ -237,6 +260,12 @@ class _BrowseScreen extends ConsumerWidget {
       appBar: AppBar(
         title: Text(section.title),
         actions: [
+          if (section == _Section.memories)
+            TextButton.icon(
+              onPressed: () => show(const LibraryGroups(LibraryGroup.months)),
+              icon: const Icon(Icons.calendar_month_outlined),
+              label: const Text('Monthly'),
+            ),
           IconButton(
             onPressed: refresh,
             icon: const Icon(Icons.refresh),

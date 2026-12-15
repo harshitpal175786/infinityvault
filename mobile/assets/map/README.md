@@ -1,0 +1,3 @@
+# Offline map data
+
+Made with [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/) public domain data. The bundled JSON contains [1:110m land outlines](https://github.com/nvkelso/natural-earth-vector/blob/master/geojson/ne_110m_land.geojson) and [1:50m populated places](https://github.com/nvkelso/natural-earth-vector/blob/master/geojson/ne_50m_populated_places_simple.geojson). Coordinates are rounded to three decimal places. Rings contain longitude and latitude pairs. City records contain name, country, longitude and latitude. This is a world overview. Nearby city names are approximate.

@@ -96,6 +96,20 @@ class AppDatabase extends _$AppDatabase {
     },
     beforeOpen: (details) async {
       await customStatement('PRAGMA foreign_keys = ON;');
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS media_items_size_order ON media_items(client_id, size_bytes DESC, id DESC)',
+      );
+      // Manual labels belong to whole media items and require no face records.
+      await customStatement('''
+        CREATE TABLE IF NOT EXISTS media_people (
+          person_id TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+          media_id TEXT NOT NULL REFERENCES media_items(id) ON DELETE CASCADE,
+          PRIMARY KEY(person_id, media_id)
+        )
+      ''');
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS media_people_media ON media_people(media_id)',
+      );
       // Also open the existing standalone index on pre-UX 5 installations.
       await customStatement('''
         CREATE TABLE IF NOT EXISTS media_ocr_index (

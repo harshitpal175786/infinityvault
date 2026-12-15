@@ -162,7 +162,7 @@ class _PagedMediaGridState extends ConsumerState<PagedMediaGrid> {
             itemCount: items.length,
             itemBuilder: (context, index) {
               final item = items[index];
-              return MediaTile(
+              final tile = MediaTile(
                 key: ValueKey(item.id),
                 item: item,
                 selected: widget.selected.contains(item.id),
@@ -188,6 +188,43 @@ class _PagedMediaGridState extends ConsumerState<PagedMediaGrid> {
                     await _load(refresh: true);
                   }
                 },
+              );
+              if (widget.filter.collection != SmartCollection.largest)
+                return tile;
+              final bytes = item.sizeBytes;
+              final label = bytes < 1048576
+                  ? '${(bytes / 1024).ceil()} KiB'
+                  : '${(bytes / 1048576).toStringAsFixed(1)} MiB';
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  tile,
+                  Positioned(
+                    left: 4,
+                    bottom: 4,
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: .72),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 5,
+                            vertical: 2,
+                          ),
+                          child: Text(
+                            label,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 11,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               );
             },
           ),

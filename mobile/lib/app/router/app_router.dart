@@ -12,6 +12,9 @@ import '../../features/locked/locked_folder_screen.dart';
 import '../../features/onboarding/onboarding_screen.dart';
 import '../../features/onboarding/splash_screen.dart';
 import '../../features/search/search_screen.dart';
+import '../../features/organization/people_screen.dart';
+import '../../features/organization/places_screen.dart';
+import '../../features/organization/library_groups.dart';
 import '../../features/settings/settings_screen.dart';
 import '../../features/telegram/telegram_connect_screen.dart';
 import '../../shared/models/media_filter.dart';
@@ -95,7 +98,20 @@ GoRouter createAppRouter({String initialLocation = '/splash'}) {
         ),
       ),
       GoRoute(path: '/explore', redirect: (_, _) => '/albums'),
-      GoRoute(path: '/people', redirect: (_, _) => '/albums'),
+      GoRoute(path: '/people', builder: (_, _) => const PeopleScreen()),
+      GoRoute(path: '/places', builder: (_, _) => const PlacesScreen()),
+      GoRoute(
+        path: '/trips',
+        builder: (_, _) => const LibraryGroups(LibraryGroup.trips),
+      ),
+      GoRoute(
+        path: '/cameras',
+        builder: (_, _) => const LibraryGroups(LibraryGroup.cameras),
+      ),
+      GoRoute(
+        path: '/large-files',
+        builder: (_, _) => const LargeFilesScreen(),
+      ),
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) {
           return DashboardShell(navigationShell: navigationShell);
