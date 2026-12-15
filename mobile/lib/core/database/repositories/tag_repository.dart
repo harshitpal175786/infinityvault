@@ -30,7 +30,7 @@ class TagRepository {
       SELECT t.id, t.client_id, t.name, COUNT(m.id) AS media_count
       FROM tags t
       LEFT JOIN media_tags mt ON mt.tag_id = t.id
-      LEFT JOIN media_items m ON m.id = mt.media_id AND m.trashed_at IS NULL
+      LEFT JOIN media_items m ON m.id = mt.media_id AND ${AppDatabase.visible('m')}
       WHERE t.client_id = ?
       GROUP BY t.id
       ORDER BY t.name ASC
@@ -53,7 +53,13 @@ class TagRepository {
   }
 
   Stream<List<TagSummary>> watchTags() {
-    return _db.select(_db.tags).watch().asyncMap((_) => listTags());
+    return _db
+        .customSelect(
+          'SELECT 1',
+          readsFrom: {_db.tags, _db.mediaTags, _db.mediaItems, _db.appSettings},
+        )
+        .watch()
+        .asyncMap((_) => listTags());
   }
 
   Future<Tag> createOrGetTag(String name) async {

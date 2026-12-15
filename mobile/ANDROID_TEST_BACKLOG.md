@@ -1,6 +1,13 @@
-# Android checks to run when a phone is available
+# Combined UX 3–5 verification when a phone is available
 
 These checks are pending. Keep the real app installed. Use a separate QA application ID and namespace with synthetic media and isolated storage. See [device QA isolation](TESTING_STRATEGY.md). Never clear the regular app or run destructive recovery tests against a personal account.
+
+## Run together on the Phase 5 checkout
+
+- [ ] Record the commit, Android version, device, ABI and build type. Keep one isolated QA package for all three phases. Start with a pre-upgrade QA database containing both indexed and unindexed screenshots. Also cover a fresh install.
+- [ ] From mobile, run formatting checks, strict Flutter analysis, the full unit and widget suite and the ARM64 debug build. Run the five existing integration suites against the isolated QA package. Record failures separately from device findings. UX 4 and UX 5 have never been built or tested together.
+- [ ] Open a photo and video from Collections and filtered Search, return to the previous grid position, switch tabs and repeat offline. Check startup after force-stop, during backup and after an interrupted download. Record profile measurements separately from debug checks.
+- [ ] Keep the regular app update until after the QA checks below. Do not clear user storage. Use approved test media for live Telegram transfers.
 
 ## UX 3 · Photo viewer
 
@@ -18,4 +25,14 @@ Local verification at [a235189](https://github.com/harshitpal175786/infinityvaul
 - [ ] Measure first frame and seek time for large remote MP4s with metadata at both ends, MOV and MKV. Record bytes transferred before playback. Seek beyond the current buffer and reverse rapidly. Measure whether in-flight reads finish after a seek or close. Verify stale results are ignored, missing byte ranges never render, and unsupported sources use complete-file fallback.
 - [ ] Check network loss, timeouts, corrupt files, retry, app backgrounding, switching pages and closing during reads. Verify no lingering players or file descriptors.
 - [ ] Generate landscape and portrait previews on hardware. Check MP4 metadata placement for fast start, H.264/AAC output, dimensions, audio sync, low storage, interrupted export and recovery. Compare original hashes before and after. Verify switching between preview and original keeps position, play state and mute.
-- [ ] Record device, build, results and remaining issues in [project status](PROJECT_STATUS.md) before marking either phase passed.
+- [ ] Record device, build, results and remaining issues in [project status](PROJECT_STATUS.md) before marking UX 4 passed.
+
+## UX 5 · Collections, memories and search
+
+- [ ] Run the new cases in `test/database/media_repository_test.dart` for 206 mixed OCR and metadata matches, privacy and duplicate review. Confirm existing album, tag, gallery and search widget coverage still passes. Check SQLite JSON and window functions, the OCR table upgrade and removal of OCR rows on permanent deletion of synthetic data.
+- [ ] Browse folders, Downloads, Screenshots, Videos and Recently added. Include duplicate last folder names, paths with trailing slashes, missing paths and imports with old capture dates. Test denied, limited and full Android media access. Opening Collections must never enable backup or request broader permissions by itself.
+- [ ] Create and rename an album, remove media, filter by tag and album together and open items past 200 in albums, favorites and search. Try equal timestamps, both sort directions, a rapid query change, first and last pages, retry and pull to refresh. Check phone and tablet layouts, large text, keyboard and dark mode.
+- [ ] Swipe through On this day and yearly highlights at local midnight and around New Year. Confirm one representative per month with favorites preferred. Archive, trash and lock fixtures while tabs are retained. Verify counts, covers, folder lists, camera options, memories, duplicate groups, OCR matches and thumbnails hide private items. Verify unlock is required and restoring a fixture makes it visible again.
+- [ ] Test local screenshot OCR in airplane mode. Include empty images, unavailable originals, unsupported files and remote-only rows. Cancel during a scan, resume after restart and confirm completed rows are skipped. Confirm no original downloads and no duplicate results. Test literal percent and underscore, date boundaries, place text, GPS, favorite, type, camera, album and tag filters together.
+- [ ] Use synthetic exact duplicates and same-name files with different hashes. Cancel review, change group membership during review, keep a non-oldest copy and restore from Trash. Confirm no source or Telegram deletions. Check conflicting sizes, missing hashes and private duplicates.
+- [ ] Record the combined results and unverified cases in [project status](PROJECT_STATUS.md) before sign-off.

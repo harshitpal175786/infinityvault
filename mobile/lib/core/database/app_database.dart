@@ -48,6 +48,26 @@ class AppDatabase extends _$AppDatabase {
     );
   }
 
+  static const lockedIdsKey = 'locked_folder_media_ids';
+
+  // Only pass fixed SQL aliases here. Exclude locked IDs before LIMIT, counts
+  // and cover selection. SQLite materializes this uncorrelated list once.
+  static String unlocked(String alias) =>
+      '''
+    $alias.id NOT IN (
+      SELECT value FROM json_each((
+        SELECT nullif(s.value, '') FROM app_settings s
+        WHERE s.client_id = '$ownerClientId' AND s.key = '$lockedIdsKey'
+      ))
+    )
+  ''';
+
+  static String visible(String alias) =>
+      '''
+    $alias.client_id = '$ownerClientId' AND $alias.trashed_at IS NULL
+    AND $alias.is_archived = 0 AND ${unlocked(alias)}
+  ''';
+
   @override
   int get schemaVersion => 2;
 
@@ -74,6 +94,18 @@ class AppDatabase extends _$AppDatabase {
     },
     beforeOpen: (details) async {
       await customStatement('PRAGMA foreign_keys = ON;');
+      // Also open the existing standalone index on pre-UX 5 installations.
+      await customStatement('''
+        CREATE TABLE IF NOT EXISTS media_ocr_index (
+          media_id TEXT PRIMARY KEY NOT NULL,
+          ocr_text TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        )
+      ''');
+      await customStatement('''
+        CREATE TRIGGER IF NOT EXISTS remove_media_ocr AFTER DELETE ON media_items
+        BEGIN DELETE FROM media_ocr_index WHERE media_id = OLD.id; END
+      ''');
       if (!details.wasCreated) {
         await resetInterruptedJobs();
       }

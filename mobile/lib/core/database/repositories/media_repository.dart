@@ -83,6 +83,16 @@ class MediaRepository {
         .getSingleOrNull();
   }
 
+  Future<bool> isVisible(String id) async {
+    final row = await _db
+        .customSelect(
+          'SELECT 1 FROM media_items m WHERE m.id = ? AND ${AppDatabase.visible("m")}',
+          variables: [Variable.withString(id)],
+        )
+        .getSingleOrNull();
+    return row != null;
+  }
+
   Future<MediaItem?> findByChecksum(String checksum) {
     return (_db.select(_db.mediaItems)
           ..where(
@@ -347,46 +357,117 @@ class MediaRepository {
     return true;
   }
 
+  // MediaStore relative paths may end in a slash. Older external files
+  // sometimes have only an absolute path and the original file name.
+  static const _folder = '''
+    trim(coalesce(nullif(trim(m.folder_path, '/'), ''),
+      CASE WHEN m.local_path LIKE '/%' AND
+        substr(m.local_path, -length(m.original_name)) = m.original_name
+        THEN substr(m.local_path, 1, length(m.local_path) - length(m.original_name))
+      END, ''), '/')
+  ''';
+
+  Future<List<({String path, int count})>> folders() async {
+    final rows = await _db.customSelect('''
+      SELECT $_folder AS path, count(*) AS n FROM media_items m
+      WHERE ${AppDatabase.visible('m')}
+      GROUP BY path HAVING path <> '' ORDER BY path COLLATE NOCASE
+    ''').get();
+    return [
+      for (final row in rows)
+        (path: row.read<String>('path'), count: row.read<int>('n')),
+    ];
+  }
+
+  /// One favorite (otherwise the newest item) per local calendar month.
+  Future<Map<String, List<MediaItem>>> yearlyHighlights() async {
+    final rows = await _db.customSelect('''
+      WITH ranked AS (
+        SELECT m.id, strftime('%Y-%m', capture_time, 'localtime') AS month,
+          row_number() OVER (
+            PARTITION BY strftime('%Y-%m', capture_time, 'localtime')
+            ORDER BY is_favorite DESC, capture_time DESC, m.id DESC
+          ) AS rn
+        FROM media_items m WHERE ${AppDatabase.visible('m')}
+      )
+      SELECT m.*, ranked.month FROM ranked JOIN media_items m ON m.id = ranked.id
+      WHERE rn = 1 AND month IS NOT NULL ORDER BY month DESC
+    ''').get();
+    final years = <String, List<MediaItem>>{};
+    for (final row in rows) {
+      final year = row.read<String>('month').substring(0, 4);
+      (years[year] ??= []).add(_mapRowToMediaItem(row));
+    }
+    return years;
+  }
+
   Future<MediaPageResult<MediaItem>> listMediaPage(
     MediaFilter filter, {
     String? cursor,
     int limit = defaultPageSize,
   }) async {
     final clampedLimit = limit.clamp(1, 500);
-    final clauses = <String>['m.client_id = ?'];
-    final vars = <Variable<Object>>[
-      Variable.withString(AppDatabase.ownerClientId),
-    ];
+    final clauses = <String>[];
+    final vars = <Variable<Object>>[];
+    if (filter.view == MediaLibraryView.archive ||
+        filter.view == MediaLibraryView.trash) {
+      clauses.add('m.client_id = ?');
+      vars.add(Variable.withString(AppDatabase.ownerClientId));
+    }
 
     switch (filter.view) {
       case MediaLibraryView.trash:
-        clauses.add('m.trashed_at IS NOT NULL');
+        clauses.add(
+          'm.trashed_at IS NOT NULL AND ${AppDatabase.unlocked("m")}',
+        );
       case MediaLibraryView.archive:
-        clauses.add('m.trashed_at IS NULL AND m.is_archived = 1');
-      case MediaLibraryView.favorites:
-        clauses.add('m.trashed_at IS NULL AND m.is_favorite = 1');
-      case MediaLibraryView.album:
-        clauses.add('m.trashed_at IS NULL');
-        if (filter.albumId != null) {
-          clauses.add(
-            'EXISTS (SELECT 1 FROM album_media am WHERE am.media_id = m.id AND am.album_id = ?)',
-          );
-          vars.add(Variable.withString(filter.albumId!));
+        clauses.add(
+          'm.trashed_at IS NULL AND m.is_archived = 1 AND ${AppDatabase.unlocked("m")}',
+        );
+      default:
+        clauses.add(AppDatabase.visible('m'));
+        if (filter.view == MediaLibraryView.favorites) {
+          clauses.add('m.is_favorite = 1');
         }
-      case MediaLibraryView.library:
-        clauses.add('m.trashed_at IS NULL AND m.is_archived = 0');
     }
-
-    if (filter.search != null && filter.search!.trim().isNotEmpty) {
-      final term = '%${filter.search!.trim().toLowerCase()}%';
+    if (filter.albumId != null) {
       clauses.add(
-        "(LOWER(m.original_name) LIKE ? OR LOWER(m.description) LIKE ? OR LOWER(COALESCE(m.folder_path, '')) LIKE ?)",
+        'EXISTS (SELECT 1 FROM album_media am WHERE am.media_id = m.id AND am.album_id = ?)',
       );
-      vars.addAll([
-        Variable.withString(term),
-        Variable.withString(term),
-        Variable.withString(term),
-      ]);
+      vars.add(Variable.withString(filter.albumId!));
+    }
+    if (filter.folder != null) {
+      clauses.add('$_folder = ?');
+      vars.add(Variable.withString(filter.folder!));
+    }
+    if (filter.collection == SmartCollection.screenshots) {
+      clauses.add('''m.media_type = 'photo' AND
+        (lower(m.original_name) LIKE 'screenshot%' OR
+         lower(m.original_name) LIKE 'screen shot%' OR
+         lower('/' || $_folder || '/') LIKE '%/screenshots/%')''');
+    } else if (filter.collection == SmartCollection.downloads) {
+      clauses.add('''(lower('/' || $_folder || '/') LIKE '%/download/%'
+         OR lower('/' || $_folder || '/') LIKE '%/downloads/%')''');
+    }
+    if (filter.unscannedOnly) {
+      clauses.add(
+        'NOT EXISTS (SELECT 1 FROM media_ocr_index o WHERE o.media_id = m.id)',
+      );
+    }
+    if (filter.search != null && filter.search!.trim().isNotEmpty) {
+      final term = filter.search!.trim().toLowerCase();
+      clauses.add(
+        '''(instr(lower(m.original_name), ?) > 0
+        OR instr(lower(m.description), ?) > 0
+        OR instr(lower(m.folder_path), ?) > 0
+        OR EXISTS (SELECT 1 FROM media_ocr_index o
+                   WHERE o.media_id = m.id AND instr(lower(o.ocr_text), ?) > 0))''',
+      );
+      vars.addAll(List.generate(4, (_) => Variable.withString(term)));
+    }
+    if (filter.before != null) {
+      clauses.add('m.capture_time < ?');
+      vars.add(Variable.withString(filter.before!));
     }
 
     if (filter.dateFrom != null && filter.dateFrom!.isNotEmpty) {
@@ -448,13 +529,13 @@ class MediaRepository {
       vars.add(Variable.withString(filter.camera!.trim()));
     }
 
+    final recent = filter.collection == SmartCollection.recentlyAdded;
+    final timeColumn = recent ? 'm.created_at' : 'm.capture_time';
     final ascending = filter.sort == MediaSortOrder.oldest;
     if (cursor != null && cursor.isNotEmpty) {
       final decoded = _decodeCursor(cursor);
       final op = ascending ? '>' : '<';
-      clauses.add(
-        '(m.capture_time $op ? OR (m.capture_time = ? AND m.id $op ?))',
-      );
+      clauses.add('($timeColumn $op ? OR ($timeColumn = ? AND m.id $op ?))');
       vars.addAll([
         Variable.withString(decoded.$1),
         Variable.withString(decoded.$1),
@@ -467,7 +548,7 @@ class MediaRepository {
         '''
       SELECT m.* FROM media_items m
       WHERE ${clauses.join(' AND ')}
-      ORDER BY m.capture_time $order, m.id $order
+      ORDER BY $timeColumn $order, m.id $order
       LIMIT ?
     ''';
     vars.add(Variable.withInt(clampedLimit + 1));
@@ -485,7 +566,10 @@ class MediaRepository {
     if (items.length > clampedLimit) {
       items.removeRange(clampedLimit, items.length);
       final last = items.last;
-      nextCursor = _encodeCursor(last.captureTime, last.id);
+      nextCursor = _encodeCursor(
+        recent ? last.createdAt : last.captureTime,
+        last.id,
+      );
     }
 
     return MediaPageResult(items: items, nextCursor: nextCursor);
@@ -500,16 +584,15 @@ class MediaRepository {
   }
 
   Future<List<DuplicateGroupSummary>> duplicateGroups() async {
-    final rows =
-        await (_db.select(_db.mediaItems)
-              ..where(
-                (t) =>
-                    t.clientId.equals(AppDatabase.ownerClientId) &
-                    t.trashedAt.isNull() &
-                    t.checksum.isNotNull(),
-              )
-              ..orderBy([(t) => OrderingTerm.asc(t.createdAt)]))
-            .get();
+    final rows = (await _db.customSelect('''
+      WITH repeated AS (
+        SELECT checksum FROM media_items m
+        WHERE ${AppDatabase.visible('m')} AND checksum IS NOT NULL AND checksum <> ''
+        GROUP BY checksum HAVING count(*) > 1
+      )
+      SELECT m.* FROM repeated r JOIN media_items m ON m.checksum = r.checksum
+      WHERE ${AppDatabase.visible('m')} ORDER BY m.created_at, m.id
+    ''').get()).map(_mapRowToMediaItem);
 
     final grouped = <String, List<MediaItem>>{};
     for (final item in rows) {
@@ -531,29 +614,43 @@ class MediaRepository {
         .toList();
   }
 
-  Future<int> trashDuplicateExtras(String checksum) async {
-    final matches =
-        await (_db.select(_db.mediaItems)
-              ..where(
-                (t) =>
-                    t.clientId.equals(AppDatabase.ownerClientId) &
-                    t.checksum.equals(checksum) &
-                    t.trashedAt.isNull(),
-              )
-              ..orderBy([(t) => OrderingTerm.asc(t.createdAt)]))
-            .get();
-    if (matches.length <= 1) return 0;
-
+  Future<int> trashDuplicateExtras(
+    String checksum, {
+    String? keepId,
+    Set<String>? reviewedIds,
+  }) => _db.transaction(() async {
+    if (checksum.isEmpty) return 0;
+    final rows = await _db
+        .customSelect(
+          '''
+      SELECT m.id, m.size_bytes FROM media_items m
+      WHERE ${AppDatabase.visible('m')} AND m.checksum = ?
+      ORDER BY m.created_at, m.id
+    ''',
+          variables: [Variable.withString(checksum)],
+        )
+        .get();
+    if (rows.length < 2) return 0;
+    final ids = rows.map((r) => r.read<String>('id')).toSet();
+    if (reviewedIds != null &&
+        (reviewedIds.length != ids.length ||
+            !ids.containsAll(reviewedIds) ||
+            rows.any(
+              (r) =>
+                  r.read<int>('size_bytes') !=
+                  rows.first.read<int>('size_bytes'),
+            ))) {
+      return 0;
+    }
+    if (!ids.remove(keepId ?? ids.first)) return 0;
     final now = DateTime.now().toUtc().toIso8601String();
-    final extras = matches.skip(1).map((e) => e.id).toList();
-    await _db.transaction(() async {
-      await (_db.update(_db.mediaItems)..where((t) => t.id.isIn(extras))).write(
-        MediaItemsCompanion(trashedAt: Value(now), updatedAt: Value(now)),
-      );
-      await _db.incrementBackupChangeCount(extras.length);
-    });
-    return extras.length;
-  }
+    final changes =
+        await (_db.update(_db.mediaItems)..where((t) => t.id.isIn(ids))).write(
+          MediaItemsCompanion(trashedAt: Value(now), updatedAt: Value(now)),
+        );
+    await _db.incrementBackupChangeCount(changes);
+    return changes;
+  });
 
   Future<LargeFilesSummary> largestMedia({int limit = 20}) async {
     final all =
@@ -596,14 +693,8 @@ class MediaRepository {
   Future<List<TimelineDateBucket>> timelineDateBuckets({
     MediaFilter filter = const MediaFilter(),
   }) async {
-    final clauses = <String>[
-      'client_id = ?',
-      'trashed_at IS NULL',
-      'is_archived = 0',
-    ];
-    final vars = <Variable<Object>>[
-      Variable.withString(AppDatabase.ownerClientId),
-    ];
+    final clauses = <String>[AppDatabase.visible('m')];
+    final vars = <Variable<Object>>[];
 
     if (filter.mediaType != null && filter.mediaType!.isNotEmpty) {
       clauses.add('media_type = ?');
@@ -615,7 +706,7 @@ class MediaRepository {
         .customSelect(
           '''
       SELECT substr(capture_time, 1, 7) AS ym, COUNT(*) AS cnt
-      FROM media_items
+      FROM media_items m
       WHERE ${clauses.join(' AND ')}
         AND length(capture_time) >= 7
       GROUP BY ym
@@ -651,12 +742,11 @@ class MediaRepository {
         .customSelect(
           '''
       SELECT *
-      FROM media_items
+      FROM media_items m
       WHERE client_id = ?
-        AND trashed_at IS NULL
-        AND is_archived = 0
-        AND substr(capture_time, 6, 5) = ?
-        AND substr(capture_time, 1, 4) < ?
+        AND ${AppDatabase.visible('m')}
+        AND strftime('%m-%d', capture_time, 'localtime') = ?
+        AND strftime('%Y', capture_time, 'localtime') < ?
       ORDER BY capture_time DESC
       LIMIT ?
       ''',
@@ -706,9 +796,9 @@ class MediaRepository {
         .customSelect(
           '''
       SELECT COALESCE(camera_model, camera_make) AS label, COUNT(*) AS cnt
-      FROM media_items
+      FROM media_items m
       WHERE client_id = ?
-        AND trashed_at IS NULL
+        AND ${AppDatabase.visible('m')}
         AND COALESCE(camera_model, camera_make, '') != ''
       GROUP BY label
       ORDER BY cnt DESC, label ASC

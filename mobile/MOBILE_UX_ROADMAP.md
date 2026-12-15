@@ -1,6 +1,6 @@
 # InfinityVault Android · Google Photos experience roadmap
 
-**Status** — UX 1 and UX 2 checks passed. UX 3 is implemented with device verification pending. UX 4 is in progress. See the [deferred checks](ANDROID_TEST_BACKLOG.md) for both phases. The [UX 2 checkpoint](https://github.com/harshitpal175786/infinityvault/commit/f70bd1a) includes the startup and scrubber fixes.
+**Status** — UX 1 and UX 2 checks passed. UX 3 is implemented with device verification pending. UX 4 and UX 5 have implementation checkpoints awaiting verification. See the [combined UX 3–5 checklist](ANDROID_TEST_BACKLOG.md). The [UX 2 checkpoint](https://github.com/harshitpal175786/infinityvault/commit/f70bd1a) includes the startup and scrubber fixes.
 
 This is the execution order for upcoming mobile work. UX numbers are separate from the original migration phases. Video work moves to UX 4, discovery to UX 5 and 7, utilities to UX 6, and release to UX 8. Keep InfinityVault branding, Flutter, Drift, Riverpod and Telegram Saved Messages. Leave the web and Python projects unchanged.
 
@@ -10,7 +10,7 @@ This is the execution order for upcoming mobile work. UX numbers are separate fr
 | UX 2 | Fast scrolling and reliable multi-select | Passed |
 | UX 3 | Immediate photo preview with full detail on zoom | Local checks passed, Android verification pending |
 | UX 4 | Earlier video playback and responsive seeking | Implementation started, untested |
-| UX 5 | Easier discovery across albums, dates, folders and text | Planned |
+| UX 5 | Easier discovery across albums, dates, folders and text | Implemented, untested |
 | UX 6 | Clear backup status, safe cleanup and recovery | Planned |
 | UX 7 | Optional offline People, Places and object search | Planned |
 | UX 8 | Verified Android release | Planned |
@@ -69,6 +69,8 @@ The current state describes the starting code. Each phase includes verification 
 **Pass when** supported remote fixtures play before the complete file arrives and seek outside the current buffer. Test local playback, interrupted transfers, corrupted files, unsupported formats, playback after restart and fallback. Report progressive playback as pending if only the fallback passes.
 
 ## UX 5 · Collections, memories and search
+
+**Implementation pending verification.** Collections uses indexed folder paths. Choose folders to back up opens Android backup settings. Yearly highlights select one visible item per local month and favor starred media. Search uses 90-item pages. Place text matches folders and descriptions. GPS presence is a separate filter. Offline map search remains in UX 7.
 
 - Add device folders, videos and screenshots to Collections. Add an Explore section there for recently added items, tags, memories and duplicates. Open a memory as a swipeable group. Keep album creation and editing available. Route duplicate cleanup through reversible Trash.
 - Paginate search and apply the same date, type, tag, location and visibility filters to metadata and OCR matches. Offer a one-tap local screenshot text scan with progress and cancellation.

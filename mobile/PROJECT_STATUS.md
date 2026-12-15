@@ -7,6 +7,15 @@
 
 ---
 
+## UX 5 · Collections and search · 2026-12-15
+
+**Implemented, unverified.** This follows the [UX 4 checkpoint](https://github.com/harshitpal175786/infinityvault/commit/46ca8f9). No analysis, builds, tests or device installation were run for UX 5. The [combined UX 3–5 backlog](ANDROID_TEST_BACKLOG.md) records the required checks.
+
+- Collections links to indexed device folders, videos, screenshots and downloads. Explore includes recently added media ordered by import time, tags, swipeable memories and yearly highlights. The folder list only includes indexed media with a known path.
+- Duplicate review uses stored SHA-256 metadata and file size. The user chooses the retained item. A transaction checks membership again before moving the other visible records to Trash. This action does not permanently remove files or reclaim storage.
+- Search, albums and collections use cursor pagination. OCR and metadata matches share the same SQL predicates. The regular library excludes locked, archived and trashed items before pagination and aggregation.
+- Search can scan local screenshot originals with the existing Latin text recognizer. Cancel stops after the active recognition call. Completed rows, including empty results, persist for resume. Missing or unreadable originals remain eligible on a later run.
+
 ## UX 4 · Video startup and seeking · 2026-12-15
 
 **In progress, unverified.** Android can request ranges of up to 1 MiB through a private content provider backed by TDLib. The slider seeks on release. A range already requested may still finish. If the preview or progressive source fails, the player attempts the original, which can download the entire video over the current network.

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -7,6 +9,7 @@ import '../../core/database/repositories/album_repository.dart';
 import '../../core/storage/storage_paths.dart';
 import '../../shared/widgets/empty_state_view.dart';
 import '../dashboard/profile_button.dart';
+import 'discovery_screen.dart';
 
 class AlbumsScreen extends ConsumerWidget {
   const AlbumsScreen({super.key});
@@ -122,6 +125,7 @@ class AlbumsScreen extends ConsumerWidget {
             return CustomScrollView(
               slivers: [
                 const SliverToBoxAdapter(child: _CollectionShortcuts()),
+                const SliverToBoxAdapter(child: DiscoveryLinks()),
                 SliverToBoxAdapter(
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(20, 16, 12, 4),
@@ -227,7 +231,7 @@ class _CollectionShortcuts extends StatelessWidget {
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 12,
-                          vertical: 18,
+                          vertical: 13,
                         ),
                         child: Row(
                           children: [
@@ -365,9 +369,12 @@ class _AlbumCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final coverFile = (paths != null && album.coverMediaId != null)
-        ? paths!.thumbnailFile(album.coverMediaId!)
-        : null;
+    final coverId = album.coverMediaId;
+    final placeholder = Icon(
+      Icons.photo_album_outlined,
+      size: 36,
+      color: colors.onSurfaceVariant,
+    );
 
     return Card(
       clipBehavior: Clip.antiAlias,
@@ -379,12 +386,23 @@ class _AlbumCard extends StatelessWidget {
             Expanded(
               child: Container(
                 color: colors.surfaceContainerHighest,
-                child: (coverFile != null && coverFile.existsSync())
-                    ? Image.file(coverFile, fit: BoxFit.cover)
-                    : Icon(
-                        Icons.photo_album_outlined,
-                        size: 36,
-                        color: colors.onSurfaceVariant,
+                child: paths == null || coverId == null
+                    ? placeholder
+                    : FutureBuilder<File?>(
+                        key: ValueKey(coverId),
+                        initialData: paths!.thumbnailIndex.lookup(coverId),
+                        future: paths!.thumbnailIndex.probe(
+                          coverId,
+                          paths!.thumbnailFile(coverId),
+                        ),
+                        builder: (_, snapshot) => snapshot.data == null
+                            ? placeholder
+                            : Image.file(
+                                snapshot.data!,
+                                fit: BoxFit.cover,
+                                cacheWidth: 400,
+                                errorBuilder: (_, _, _) => placeholder,
+                              ),
                       ),
               ),
             ),

@@ -2,11 +2,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers/app_providers.dart';
-import '../../core/database/app_database.dart';
 import '../../shared/models/media_filter.dart';
 import '../../shared/widgets/empty_state_view.dart';
-import '../../shared/widgets/media_tile.dart';
-import '../media_viewer/media_viewer_screen.dart';
+import '../gallery/paged_media_grid.dart';
 
 class CollectionViewScreen extends ConsumerStatefulWidget {
   const CollectionViewScreen({super.key, required this.view});
@@ -19,6 +17,8 @@ class CollectionViewScreen extends ConsumerStatefulWidget {
 }
 
 class _CollectionViewScreenState extends ConsumerState<CollectionViewScreen> {
+  MediaFilter get _newFilter => MediaFilter(view: widget.view);
+  late MediaFilter _filter = _newFilter;
   final Set<String> _selectedIds = {};
 
   String get _title => switch (widget.view) {
@@ -61,7 +61,10 @@ class _CollectionViewScreenState extends ConsumerState<CollectionViewScreen> {
       await repo.updateMedia(id, trashed: false);
     }
     if (!mounted) return;
-    setState(() => _selectedIds.clear());
+    setState(() {
+      _selectedIds.clear();
+      _filter = _newFilter;
+    });
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text('Restored $count item${count == 1 ? '' : 's'}')),
     );
@@ -99,7 +102,10 @@ class _CollectionViewScreenState extends ConsumerState<CollectionViewScreen> {
       await mediaService.permanentlyDelete(id);
     }
     if (!mounted) return;
-    setState(() => _selectedIds.clear());
+    setState(() {
+      _selectedIds.clear();
+      _filter = _newFilter;
+    });
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text('Deleted $count item${count == 1 ? '' : 's'}')),
     );
@@ -112,7 +118,10 @@ class _CollectionViewScreenState extends ConsumerState<CollectionViewScreen> {
       await repo.updateMedia(id, trashed: true);
     }
     if (!mounted) return;
-    setState(() => _selectedIds.clear());
+    setState(() {
+      _selectedIds.clear();
+      _filter = _newFilter;
+    });
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text('Moved $count item${count == 1 ? '' : 's'} to Trash'),
@@ -131,7 +140,10 @@ class _CollectionViewScreenState extends ConsumerState<CollectionViewScreen> {
       }
     }
     if (!mounted) return;
-    setState(() => _selectedIds.clear());
+    setState(() {
+      _selectedIds.clear();
+      _filter = _newFilter;
+    });
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
@@ -145,12 +157,7 @@ class _CollectionViewScreenState extends ConsumerState<CollectionViewScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final repoAsync = ref.watch(mediaRepositoryProvider);
-    final locked = ref.watch(lockedMediaIdsProvider).value;
     final selecting = _selectedIds.isNotEmpty;
-    final width = MediaQuery.sizeOf(context).width;
-    final crossAxisCount = width >= 900 ? 6 : (width >= 600 ? 4 : 3);
-
     return Scaffold(
       appBar: selecting
           ? AppBar(
@@ -225,63 +232,14 @@ class _CollectionViewScreenState extends ConsumerState<CollectionViewScreen> {
               ),
             )
           : null,
-      body: repoAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (err, _) => EmptyStateView(
-          icon: Icons.error_outline,
-          title: 'Could not load $_title',
-          subtitle: err.toString(),
-        ),
-        data: (repo) => StreamBuilder<List<MediaItem>>(
-          stream: repo.watchMedia(MediaFilter(view: widget.view)),
-          builder: (context, snapshot) {
-            if (!snapshot.hasData || locked == null) {
-              return const Center(child: CircularProgressIndicator());
-            }
-            final items = snapshot.data!
-                .where((item) => !locked.contains(item.id))
-                .toList();
-            if (items.isEmpty) {
-              return EmptyStateView(
-                icon: _emptyIcon,
-                title: 'No $_title',
-                subtitle: _emptySubtitle,
-              );
-            }
-            return GridView.builder(
-              padding: const EdgeInsets.all(2),
-              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: crossAxisCount,
-                mainAxisSpacing: 2,
-                crossAxisSpacing: 2,
-              ),
-              itemCount: items.length,
-              itemBuilder: (context, index) {
-                final item = items[index];
-                final isSelected = _selectedIds.contains(item.id);
-                return MediaTile(
-                  item: item,
-                  selected: isSelected,
-                  onLongPress: () => _toggleSelection(item.id),
-                  onOpen: (preview) {
-                    if (selecting) {
-                      _toggleSelection(item.id);
-                    } else {
-                      Navigator.of(context, rootNavigator: true).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => MediaViewerScreen(
-                            initialPreview: preview,
-                            initialItems: items,
-                            initialIndex: index,
-                          ),
-                        ),
-                      );
-                    }
-                  },
-                );
-              },
-            );
-          },
+      body: PagedMediaGrid(
+        filter: _filter,
+        selected: _selectedIds,
+        onToggle: _toggleSelection,
+        empty: EmptyStateView(
+          icon: _emptyIcon,
+          title: 'No $_title',
+          subtitle: _emptySubtitle,
         ),
       ),
     );

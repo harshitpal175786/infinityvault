@@ -3,14 +3,13 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers/app_providers.dart';
-import '../../core/database/app_database.dart';
+import '../../core/database/repositories/album_repository.dart';
 import '../../core/database/repositories/media_repository.dart';
 import '../../core/database/repositories/tag_repository.dart';
 import '../../shared/models/media_filter.dart';
 import '../../shared/widgets/empty_state_view.dart';
-import '../../shared/widgets/media_tile.dart';
 import '../dashboard/profile_button.dart';
-import '../media_viewer/media_viewer_screen.dart';
+import '../gallery/paged_media_grid.dart';
 
 class SearchScreen extends ConsumerStatefulWidget {
   const SearchScreen({super.key});
@@ -32,17 +31,24 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   DateTime? _dateTo;
   MediaSortOrder _sortOrder = MediaSortOrder.newest;
 
-  List<MediaItem> _results = const [];
+  MediaFilter _filter = const MediaFilter();
+  String? _selectedAlbum;
+  List<AlbumSummary> _albums = const [];
   List<CameraOptionSummary> _cameras = const [];
   List<TagSummary> _tags = const [];
-  bool _loading = true;
+  bool _scanning = false;
+  bool _cancelled = false;
+  String? _scanMessage;
+  bool? _active;
   bool _filtersExpanded = false;
   int _request = 0;
 
   @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _initAndSearch());
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final active = TickerMode.valuesOf(context).enabled;
+    if (active && _active != true) _loadOptions();
+    _active = active;
   }
 
   @override
@@ -52,63 +58,125 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     super.dispose();
   }
 
-  Future<void> _initAndSearch() async {
-    final mediaRepo = await ref.read(mediaRepositoryProvider.future);
-    final tagRepo = await ref.read(tagRepositoryProvider.future);
-    final cameras = await mediaRepo.cameraOptions();
-    final tags = await tagRepo.listTags();
-    if (!mounted) return;
-    setState(() {
-      _cameras = cameras;
-      _tags = tags;
-    });
-    await _runSearch();
+  Future<void> _loadOptions() async {
+    final request = ++_request;
+    final media = ref.read(mediaRepositoryProvider.future);
+    final tags = ref.read(tagRepositoryProvider.future);
+    final albums = ref.read(albumRepositoryProvider.future);
+    try {
+      final cameras = await (await media).cameraOptions();
+      final tagOptions = await (await tags).listTags();
+      final albumOptions = await (await albums).listAlbums();
+      if (!mounted || request != _request) return;
+      setState(() {
+        _cameras = cameras;
+        _tags = tagOptions;
+        _albums = albumOptions;
+        if (!cameras.any((e) => e.label == _selectedCamera)) {
+          _selectedCamera = null;
+        }
+        if (!_tags.any((e) => e.id == _selectedTagId)) _selectedTagId = null;
+        if (!_albums.any((e) => e.id == _selectedAlbum)) _selectedAlbum = null;
+      });
+      if (_filter.albumId != _selectedAlbum ||
+          _filter.camera != _selectedCamera ||
+          _filter.tagId != _selectedTagId) {
+        _runSearch();
+      }
+    } catch (_) {
+      if (mounted && request == _request) {
+        setState(() {
+          _cameras = [];
+          _albums = [];
+          _tags = [];
+        });
+      }
+    }
   }
 
-  Future<void> _runSearch() async {
-    final request = ++_request;
-    setState(() => _loading = true);
-    final mediaRepo = await ref.read(mediaRepositoryProvider.future);
-    final ocrService = await ref.read(ocrServiceProvider.future);
-    if (!mounted || request != _request) return;
-    final query = _queryController.text.trim();
-    final page = await mediaRepo.listMediaPage(
-      MediaFilter(
-        search: query.isEmpty ? null : query,
-        place: _placeController.text.trim().isEmpty
-            ? null
-            : _placeController.text.trim(),
+  void _runSearch() {
+    final end = _dateTo;
+    setState(() {
+      _filter = MediaFilter(
+        search: _queryController.text.trim(),
+        place: _placeController.text.trim(),
         mediaType: _mediaType,
         favorite: _favorite,
         hasLocation: _hasLocation,
         camera: _selectedCamera,
+        albumId: _selectedAlbum,
         tagId: _selectedTagId,
         dateFrom: _dateFrom?.toUtc().toIso8601String(),
-        dateTo: _dateTo != null
-            ? DateFormat('yyyy-MM-dd').format(_dateTo!)
-            : null,
+        before: end == null
+            ? null
+            : DateTime(
+                end.year,
+                end.month,
+                end.day + 1,
+              ).toUtc().toIso8601String(),
         sort: _sortOrder,
-      ),
-      limit: 200,
-    );
-    final merged = [...page.items];
-    if (query.isNotEmpty) {
-      final ocrIds = await ocrService.searchMediaIds(query);
-      final existingIds = merged.map((e) => e.id).toSet();
-      for (final id in ocrIds) {
-        if (existingIds.contains(id)) continue;
-        final item = await mediaRepo.getMedia(id);
-        if (item != null && item.trashedAt == null) {
-          merged.add(item);
-        }
-      }
-    }
-    if (!mounted || request != _request) return;
-    setState(() {
-      _results = merged;
-      _loading = false;
+      );
     });
   }
+
+  Future<void> _scan() async {
+    if (_scanning) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _scanning = true;
+      _cancelled = false;
+      _scanMessage = 'Finding local screenshots…';
+    });
+    var indexed = 0;
+    var skipped = 0;
+    try {
+      final service = await ref.read(ocrServiceProvider.future);
+      if (!mounted) return;
+      final paths = await ref.read(storagePathsProvider.future);
+      if (!mounted) return;
+      await service.scanScreenshots(
+        paths: paths,
+        cancelled: () => !mounted || _cancelled,
+        locked: (id) =>
+            !mounted ||
+            (ref.read(lockedMediaIdsProvider).value?.contains(id) ?? true),
+        progress: (done, missed) {
+          indexed = done;
+          skipped = missed;
+          setState(() => _scanMessage = '$done scanned · $missed skipped');
+        },
+      );
+      if (!mounted) return;
+      _scanMessage =
+          '${_cancelled ? "Paused" : "Done"} · $indexed scanned · $skipped skipped';
+      _runSearch();
+    } catch (_) {
+      if (mounted) _scanMessage = 'Scan interrupted. Tap to retry.';
+    } finally {
+      if (mounted) setState(() => _scanning = false);
+    }
+  }
+
+  Widget _scanBar() => ListTile(
+    dense: true,
+    leading: const Icon(Icons.document_scanner_outlined),
+    title: Text(_scanMessage ?? 'Search text in screenshots'),
+    subtitle: _scanning
+        ? const LinearProgressIndicator()
+        : const Text('On this device only'),
+    onTap: _scanning ? null : _scan,
+    trailing: _scanning
+        ? TextButton(
+            onPressed: _cancelled
+                ? null
+                : () => setState(() => _cancelled = true),
+            child: const Text('Cancel'),
+          )
+        : TextButton(
+            onPressed: _scan,
+            child: Text(_cancelled ? 'Resume' : 'Scan'),
+          ),
+  );
 
   void _clearFilters() {
     _queryController.clear();
@@ -119,6 +187,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       _hasLocation = null;
       _selectedCamera = null;
       _selectedTagId = null;
+      _selectedAlbum = null;
       _dateFrom = null;
       _dateTo = null;
       _sortOrder = MediaSortOrder.newest;
@@ -147,13 +216,16 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final width = MediaQuery.sizeOf(context).width;
-    final crossAxisCount = width >= 900 ? 6 : (width >= 600 ? 4 : 3);
-
-    final locked = ref.watch(lockedMediaIdsProvider).value;
-    final results = locked == null
-        ? const <MediaItem>[]
-        : _results.where((item) => !locked.contains(item.id)).toList();
+    ref.listen(lockedMediaIdsProvider, (previous, next) {
+      if (previous?.hasValue == true && next.hasValue) {
+        setState(() {
+          _cameras = [];
+          _tags = [];
+          _albums = [];
+        });
+        _loadOptions();
+      }
+    });
     final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(
@@ -190,7 +262,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       ),
       body: Column(
         children: [
-          if (_filtersExpanded)
+          if (_filtersExpanded && !_scanning)
             ConstrainedBox(
               constraints: BoxConstraints(
                 maxHeight: MediaQuery.sizeOf(context).height * 0.27,
@@ -295,6 +367,28 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                     : DateFormat('MMM d, y').format(_dateTo!),
                               ),
                             ),
+                            if (_albums.isNotEmpty) ...[
+                              const SizedBox(width: 8),
+                              DropdownButton<String?>(
+                                value: _selectedAlbum,
+                                hint: const Text('Album'),
+                                items: [
+                                  const DropdownMenuItem(
+                                    value: null,
+                                    child: Text('Any album'),
+                                  ),
+                                  for (final album in _albums)
+                                    DropdownMenuItem(
+                                      value: album.id,
+                                      child: Text(album.name),
+                                    ),
+                                ],
+                                onChanged: (val) {
+                                  _selectedAlbum = val;
+                                  _runSearch();
+                                },
+                              ),
+                            ],
                             if (_cameras.isNotEmpty) ...[
                               const SizedBox(width: 8),
                               DropdownButton<String?>(
@@ -351,47 +445,37 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                           ],
                         ),
                       ),
+                      TextField(
+                        controller: _placeController,
+                        textInputAction: TextInputAction.search,
+                        decoration: InputDecoration(
+                          labelText: 'Place in folder or description',
+                          prefixIcon: const Icon(Icons.place_outlined),
+                          suffixIcon: IconButton(
+                            tooltip: 'Apply place',
+                            icon: const Icon(Icons.arrow_forward),
+                            onPressed: _runSearch,
+                          ),
+                        ),
+                        onSubmitted: (_) => _runSearch(),
+                      ),
                     ],
                   ),
                 ),
               ),
             ),
+          if (MediaQuery.viewInsetsOf(context).bottom == 0 &&
+              (_scanning || !_filtersExpanded))
+            _scanBar(),
           Expanded(
-            child: _loading || locked == null
-                ? const Center(child: CircularProgressIndicator())
-                : results.isEmpty
-                ? const EmptyStateView(
-                    icon: Icons.search_off_outlined,
-                    title: 'No matching media',
-                    subtitle:
-                        'Try another search phrase or clear active filters.',
-                  )
-                : GridView.builder(
-                    padding: const EdgeInsets.all(2),
-                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: crossAxisCount,
-                      mainAxisSpacing: 2,
-                      crossAxisSpacing: 2,
-                    ),
-                    itemCount: results.length,
-                    itemBuilder: (context, index) {
-                      final item = results[index];
-                      return MediaTile(
-                        item: item,
-                        onOpen: (preview) {
-                          Navigator.of(context, rootNavigator: true).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => MediaViewerScreen(
-                                initialPreview: preview,
-                                initialItems: results,
-                                initialIndex: index,
-                              ),
-                            ),
-                          );
-                        },
-                      );
-                    },
-                  ),
+            child: PagedMediaGrid(
+              filter: _filter,
+              empty: const EmptyStateView(
+                icon: Icons.search_off_outlined,
+                title: 'No matching media',
+                subtitle: 'Try another search phrase or clear active filters.',
+              ),
+            ),
           ),
         ],
       ),

@@ -37,13 +37,13 @@ class AlbumRepository {
                SELECT m2.id
                FROM album_media am2
                JOIN media_items m2 ON m2.id = am2.media_id
-               WHERE am2.album_id = a.id AND m2.trashed_at IS NULL
+               WHERE am2.album_id = a.id AND ${AppDatabase.visible('m2')}
                ORDER BY m2.capture_time DESC
                LIMIT 1
              ) AS cover_media_id
       FROM albums a
       LEFT JOIN album_media am ON am.album_id = a.id
-      LEFT JOIN media_items m ON m.id = am.media_id AND m.trashed_at IS NULL
+      LEFT JOIN media_items m ON m.id = am.media_id AND ${AppDatabase.visible('m')}
       WHERE a.client_id = ?
       GROUP BY a.id
       ORDER BY a.updated_at DESC, a.name ASC
@@ -68,7 +68,18 @@ class AlbumRepository {
   }
 
   Stream<List<AlbumSummary>> watchAlbums() {
-    return _db.select(_db.albums).watch().asyncMap((_) => listAlbums());
+    return _db
+        .customSelect(
+          'SELECT 1',
+          readsFrom: {
+            _db.albums,
+            _db.albumMedia,
+            _db.mediaItems,
+            _db.appSettings,
+          },
+        )
+        .watch()
+        .asyncMap((_) => listAlbums());
   }
 
   Future<Album> createAlbum(String name, {String description = ''}) async {

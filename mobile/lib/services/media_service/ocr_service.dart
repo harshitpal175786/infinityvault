@@ -5,6 +5,9 @@ import 'package:drift/drift.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 
 import '../../core/database/app_database.dart';
+import '../../core/database/repositories/media_repository.dart';
+import '../../core/storage/storage_paths.dart';
+import '../../shared/models/media_filter.dart';
 
 /// Offline on-device OCR service backed by ML Kit Text Recognition. Stores
 /// extracted text in a standalone `media_ocr_index` table created safely with
@@ -13,22 +16,8 @@ class OcrService {
   OcrService(this._db);
 
   final AppDatabase _db;
-  bool _tableReady = false;
-
-  Future<void> _ensureTable() async {
-    if (_tableReady) return;
-    await _db.customStatement('''
-      CREATE TABLE IF NOT EXISTS media_ocr_index (
-        media_id TEXT PRIMARY KEY NOT NULL,
-        ocr_text TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      )
-    ''');
-    _tableReady = true;
-  }
 
   Future<void> saveText(String mediaId, String text) async {
-    await _ensureTable();
     final cleaned = text.trim();
     final now = DateTime.now().toUtc().toIso8601String();
     await _db.customStatement(
@@ -44,7 +33,6 @@ class OcrService {
   }
 
   Future<String?> getText(String mediaId) async {
-    await _ensureTable();
     final rows = await _db
         .customSelect(
           'SELECT ocr_text FROM media_ocr_index WHERE media_id = ? LIMIT 1',
@@ -60,7 +48,6 @@ class OcrService {
   Future<Set<String>> searchMediaIds(String query) async {
     final trimmed = query.trim().toLowerCase();
     if (trimmed.isEmpty) return <String>{};
-    await _ensureTable();
     final rows = await _db
         .customSelect(
           'SELECT media_id FROM media_ocr_index WHERE LOWER(ocr_text) LIKE ?',
@@ -87,6 +74,67 @@ class OcrService {
       final text = recognized.text.trim();
       await saveText(mediaId, text);
       return text;
+    } finally {
+      await recognizer.close();
+    }
+  }
+
+  /// Resume by skipping all indexed rows, including screenshots with no text.
+  /// Only the original at its local path may be read. Never fetch from Telegram.
+  Future<void> scanScreenshots({
+    required StoragePaths paths,
+    required bool Function() cancelled,
+    required bool Function(String) locked,
+    required void Function(int scanned, int skipped) progress,
+  }) async {
+    if (!Platform.isAndroid && !Platform.isIOS) {
+      throw UnsupportedError('Text recognition requires a mobile device.');
+    }
+    final repo = MediaRepository(_db);
+    final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
+    String? cursor;
+    var scanned = 0;
+    var skipped = 0;
+    try {
+      do {
+        final page = await repo.listMediaPage(
+          const MediaFilter(
+            collection: SmartCollection.screenshots,
+            unscannedOnly: true,
+          ),
+          cursor: cursor,
+          limit: 32,
+        );
+        for (final item in page.items) {
+          if (cancelled()) return;
+          try {
+            final file = paths.resolveLocal(item.localPath);
+            if (!await file.exists() || locked(item.id)) {
+              skipped++;
+            } else {
+              if (cancelled()) return;
+              final result = await recognizer.processImage(
+                InputImage.fromFilePath(file.path),
+              );
+              if (cancelled()) return;
+              if (locked(item.id) || !await repo.isVisible(item.id)) {
+                skipped++;
+              } else {
+                await saveText(item.id, result.text);
+                scanned++;
+              }
+            }
+          } on Exception {
+            // Missing permissions, unsupported formats and temporary failures
+            // leave the item eligible for the next run.
+            skipped++;
+          }
+          if (cancelled()) return;
+          progress(scanned, skipped);
+          await Future<void>.delayed(Duration.zero);
+        }
+        cursor = page.nextCursor;
+      } while (cursor != null && !cancelled());
     } finally {
       await recognizer.close();
     }

@@ -1,6 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:infinityvault/core/database/app_database.dart';
+import 'package:infinityvault/core/database/repositories/album_repository.dart';
 import 'package:infinityvault/core/database/repositories/media_repository.dart';
+import 'package:infinityvault/core/database/repositories/tag_repository.dart';
+import 'package:infinityvault/services/media_service/ocr_service.dart';
 import 'package:infinityvault/core/errors/app_exception.dart';
 import 'package:infinityvault/shared/models/media_filter.dart';
 
@@ -45,6 +48,123 @@ void main() {
       description: description,
     );
   }
+
+  test(
+    'search pages include OCR and metadata once with identical filters',
+    () async {
+      final albums = AlbumRepository(db);
+      final album = await albums.createAlbum('Travel');
+      final tags = TagRepository(db);
+      final tag = await tags.createOrGetTag('Receipt');
+      final ocr = OcrService(db);
+      final ids = <String>{};
+      await db.transaction(() async {
+        for (var i = 0; i < 205; i++) {
+          final item = await insertSample('ticket_$i.jpg', lat: 1, lon: 2);
+          ids.add(item.id);
+        }
+        final scan = await insertSample('scan.jpg', lat: 1, lon: 2);
+        ids.add(scan.id);
+        await ocr.saveText(scan.id, 'Ticket');
+        await ocr.saveText(ids.first, 'Ticket');
+        final noGps = await insertSample('missing.jpg');
+        await ocr.saveText(noGps.id, 'Ticket');
+        final members = [...ids, noGps.id];
+        await albums.addMedia(album.id, members);
+        await tags.addTagToMedia(tag.id, members);
+        final unrelated = await insertSample('outside.jpg', lat: 1, lon: 2);
+        await ocr.saveText(unrelated.id, 'Ticket');
+      });
+      final filter = MediaFilter(
+        search: 'ticket',
+        hasLocation: true,
+        mediaType: 'photo',
+        tagId: tag.id,
+        albumId: album.id,
+        before: '2026-06-02T00:00:00Z',
+      );
+      final first = await repo.listMediaPage(filter);
+      expect(first.nextCursor, isNotNull);
+      final second = await repo.listMediaPage(filter, cursor: first.nextCursor);
+      expect(second.nextCursor, isNull);
+      expect(
+        [...first.items, ...second.items].map((m) => m.id),
+        unorderedEquals(ids),
+      );
+    },
+  );
+
+  test(
+    'private items stay out of discovery, covers, OCR and duplicate review',
+    () async {
+      final albums = AlbumRepository(db);
+      final album = await albums.createAlbum('Shared dates');
+      final ids = <String>[];
+      for (var i = 0; i < 4; i++) {
+        final item = await insertSample(
+          'Screenshot_$i.jpg',
+          checksum: 'samehash',
+          folderPath: 'Pictures/Screenshots/',
+        );
+        ids.add(item.id);
+      }
+      await albums.addMedia(album.id, ids);
+      await db.setSetting(AppDatabase.lockedIdsKey, '["${ids[1]}"]');
+      await repo.updateMedia(ids[2], isArchived: true);
+      await repo.updateMedia(ids[3], trashed: true);
+      await OcrService(db).saveText(ids[1], 'private');
+      final summary = (await albums.listAlbums()).single;
+      expect(summary.mediaCount, 1);
+      expect(summary.coverMediaId, ids.first);
+      expect((await repo.folders()).single.count, 1);
+      expect((await repo.timelineDateBuckets()).single.count, 1);
+      expect(
+        (await repo.yearlyHighlights()).values.single.single.id,
+        ids.first,
+      );
+      expect(
+        (await repo.listMediaPage(const MediaFilter(search: 'private'))).items,
+        isEmpty,
+      );
+      expect(await repo.duplicateGroups(), isEmpty);
+      expect(await repo.trashDuplicateExtras('samehash'), 0);
+      const pending = MediaFilter(
+        collection: SmartCollection.screenshots,
+        unscannedOnly: true,
+      );
+      expect((await repo.listMediaPage(pending)).items.single.id, ids.first);
+      await OcrService(db).saveText(ids.first, '');
+      expect((await repo.listMediaPage(pending)).items, isEmpty);
+    },
+  );
+
+  test(
+    'duplicate cleanup refuses stale membership and honors the kept copy',
+    () async {
+      final a = await insertSample('a.jpg', checksum: 'match');
+      final b = await insertSample('b.jpg', checksum: 'match');
+      final c = await insertSample('c.jpg', checksum: 'match');
+      expect(
+        await repo.trashDuplicateExtras(
+          'match',
+          keepId: b.id,
+          reviewedIds: {a.id, b.id},
+        ),
+        0,
+      );
+      expect(
+        await repo.trashDuplicateExtras(
+          'match',
+          keepId: b.id,
+          reviewedIds: {a.id, b.id, c.id},
+        ),
+        2,
+      );
+      expect((await repo.getMedia(b.id))!.trashedAt, isNull);
+      await repo.updateMedia(c.id, trashed: false);
+      expect((await repo.getMedia(c.id))!.trashedAt, isNull);
+    },
+  );
 
   test(
     'creates media with background jobs and increments backup counter',

@@ -22,7 +22,7 @@ class LockedFolderService {
   final SecureKeyStore _keyStore;
   final LocalAuthentication _localAuth;
 
-  static const String lockedIdsKey = 'locked_folder_media_ids';
+  static const String lockedIdsKey = AppDatabase.lockedIdsKey;
   static const String pinHashKey = 'locked_folder_pin_hash';
 
   final StreamController<Set<String>> _idsController =
